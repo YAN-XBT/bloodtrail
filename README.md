@@ -107,6 +107,8 @@ bash linux/build.sh release     # out/linux/dist, see .github/workflows/linux.ym
 
 `bt` (`bt.exe` on Windows) is built next to the app and prints the same report as text.
 
+On Linux, Windows and macOS, the optional [JSON CLI and read-only MCP server](agent/README.md) provide targeted queries and up to an hour of in-memory system history. Build `bt-agent` separately with `bash agent/build.sh`. Linux support is headless.
+
 To compare the numbers with your system's own tools:
 
 ```bash

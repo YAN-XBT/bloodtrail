@@ -1,0 +1,9 @@
+Package {
+    name: "bloodtrail"
+    version: "0.1.0"
+    entry: "bloodtrail.agent.main"
+    ffi: Ffi {
+        symbols: ["bt_*"]
+        linux: Link { c_sources: ["unix.c", "proc.c", "tcp.c"], c_flags: ["-O2", "-Wall", "-Wextra"] }
+    }
+}

@@ -32,13 +32,17 @@ pub fn parse_procs(b: [u8], base: u64) -> Vec<Proc> {
 
 /// Established connections to other machines. Loopback and unset addresses are skipped.
 pub fn parse_tcp4(b: [u8]) -> Vec<Conn> {
+    endpoints4(b, false)
+}
+
+pub fn endpoints4(b: [u8], local: bool) -> Vec<Conn> {
     let out: Vec<Conn> = []
     if b.len < 4 { return out }
     let n = std.bytes.load_u32_le(b, 0).to_u64()
     for i in 0..n {
         let r = 4 + i * 24
         if r + 24 > b.len { break }
-        if std.bytes.load_u32_le(b, r) == 5 && v4_outside(b, r + 12) {
+        if std.bytes.load_u32_le(b, r) == 5 && (local || v4_outside(b, r + 12)) {
             out.push(Conn { pid: std.bytes.load_u32_le(b, r + 20), addr: v4_text(b, r + 12), port: port_be(b, r + 16) })
         }
     }
@@ -46,6 +50,10 @@ pub fn parse_tcp4(b: [u8]) -> Vec<Conn> {
 }
 
 pub fn parse_tcp6(b: [u8]) -> Vec<Conn> {
+    endpoints6(b, false)
+}
+
+pub fn endpoints6(b: [u8], local: bool) -> Vec<Conn> {
     let out: Vec<Conn> = []
     if b.len < 4 { return out }
     let n = std.bytes.load_u32_le(b, 0).to_u64()
@@ -57,10 +65,10 @@ pub fn parse_tcp6(b: [u8]) -> Vec<Conn> {
         let pid = std.bytes.load_u32_le(b, r + 52)
         let port = port_be(b, r + 44)
         if mapped_v4(b, a) {
-            if v4_outside(b, a + 12) { out.push(Conn { pid, addr: v4_text(b, a + 12), port }) }
+            if local || v4_outside(b, a + 12) { out.push(Conn { pid, addr: v4_text(b, a + 12), port }) }
         } else {
             let s = v6_text(b, a)
-            if s != "::1" && s != "::" { out.push(Conn { pid, addr: move s, port }) }
+            if local || (s != "::1" && s != "::") { out.push(Conn { pid, addr: move s, port }) }
         }
     }
     out

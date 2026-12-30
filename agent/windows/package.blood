@@ -1,0 +1,17 @@
+Package {
+    name: "bloodtrail"
+    version: "0.1.0"
+    entry: "bloodtrail.agent.main"
+    ffi: Ffi {
+        symbols: [
+            "bt_*", "GlobalMemoryStatusEx", "GetSystemTimes", "GetSystemTimeAsFileTime", "NtQuerySystemInformation",
+            "VirtualAlloc", "VirtualFree", "RtlMoveMemory", "OpenProcess", "CloseHandle", "QueryFullProcessImageNameW",
+            "GetExtendedTcpTable", "RegOpenKeyExW", "RegCloseKey", "RegEnumKeyExW", "RegEnumValueW", "RegQueryValueExW",
+            "FindFirstFileExW", "FindNextFileW", "FindClose", "GetLastError", "GetDiskFreeSpaceExW", "SHQueryRecycleBinW",
+            "ExpandEnvironmentStringsW", "GetFileVersionInfoSizeW", "GetFileVersionInfoW", "VerQueryValueW", "GetCurrentProcessId",
+            "FindWindowExW", "GetWindowThreadProcessId", "GetWindow", "IsWindowVisible", "PostMessageW", "GetProcessTimes",
+            "TerminateProcess", "SetEnvironmentVariableW", "RegCreateKeyExW", "RegSetValueExW"
+        ]
+        windows: Link { c_sources: ["local.c"], libs: ["kernel32", "ntdll", "iphlpapi", "advapi32", "shell32", "version", "user32"] }
+    }
+}

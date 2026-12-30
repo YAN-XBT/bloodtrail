@@ -1,0 +1,9 @@
+Package {
+    name: "bloodtrail"
+    version: "0.1.0"
+    entry: "bloodtrail.agent.main"
+    ffi: Ffi {
+        symbols: ["bt_*"]
+        macos: Link { c_sources: ["mac.m", "local.m", "unix.c"], c_flags: ["-fobjc-arc", "-O2", "-Wall", "-Wextra"], frameworks: ["AppKit", "CoreAudio"] }
+    }
+}

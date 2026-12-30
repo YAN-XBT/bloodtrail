@@ -1,0 +1,40 @@
+namespace bloodtrail.agent
+
+const PLATFORM: str = "linux"
+const EPOCH: u64 = 0
+
+fn psi() -> Option<f64> needs { bloodtrail.sys.Sys } {
+    let value = bloodtrail.sys.Sys.psi()
+    if value >= 0.0 && value <= 100.0 { .Some(value) } else { .None }
+}
+
+fn counters() -> Counts needs { Local, bloodtrail.sys.Sys } {
+    let total: u64 = 0
+    let idle: u64 = 0
+    if Local.ticks(mut total, mut idle) == 0 { return Counts {} }
+    Counts { total, idle, time: now() }
+}
+
+fn endpoints(ids: Vec<u32>, mut denied: u64, mut truncated: bool) -> Vec<bloodtrail.model.Conn> needs { bloodtrail.sys.Sys } {
+    let rows: Vec<bloodtrail.model.Conn> = []
+    if ids.is_empty() { return rows }
+    let bytes = Vec.filled<u8>(24 * 16384, 0)
+    let partial: u64 = 0
+    let n = bloodtrail.sys.Sys.tcp(ids, mut bytes, mut denied, mut partial)
+    truncated = partial != 0
+    let data = bytes.view_of()
+    for i in 0..n {
+        let r = i * 24
+        let addr = if data[r+6] == 4 { bloodtrail.model.v4_text(data, r+8) } else { bloodtrail.model.v6_text(data, r+8) }
+        rows.push(bloodtrail.model.Conn {
+            pid: std.bytes.load_u32_le(data, r), port: std.bytes.load_u16_le(data, r+4), addr: move addr
+        })
+    }
+    rows
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } { provide { bloodtrail.sys.Sys } { provide { Local } {
+        run()?
+    } } }
+}

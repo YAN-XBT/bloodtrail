@@ -1,0 +1,31 @@
+namespace bloodtrail.agent
+
+const PLATFORM: str = "macos"
+const EPOCH: u64 = 0
+
+fn psi() -> Option<f64> { .None }
+
+fn counters() -> Counts needs { Local, bloodtrail.sys.Sys } {
+    let total: u64 = 0
+    let idle: u64 = 0
+    if Local.ticks(mut total, mut idle) == 0 { return Counts {} }
+    Counts { total: total * 100000, idle: idle * 100000, time: now() }
+}
+
+fn endpoints(ids: Vec<u32>, mut denied: u64, mut truncated: bool) -> Vec<bloodtrail.model.Conn> needs { bloodtrail.sys.Sys } {
+    let rows: Vec<bloodtrail.model.Conn> = []
+    let buf = Vec.filled<u8>(81920, 0)
+    for pid in ids {
+        let n = bloodtrail.sys.Sys.tcp(pid, mut buf)
+        if n < 0 { denied += 1; continue }
+        if n == 4096 { truncated = true }
+        bloodtrail.model.parse_mac_endpoints(mut rows, pid, buf.view_of(), n.to_u64(), true)
+    }
+    rows
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } { provide { bloodtrail.sys.Sys } { provide { Local } {
+        run()?
+    } } }
+}

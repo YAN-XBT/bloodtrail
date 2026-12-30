@@ -1,0 +1,143 @@
+namespace bloodtrail.agent
+
+struct Query {
+    name: str
+    app: str = ""
+    sort: str = "cpu"
+    limit: u64 = 5
+    minutes: u64 = 30
+    addresses: bool = false
+}
+
+fn valid(q: Query) -> bool {
+    q.limit >= 1 && q.limit <= 50 && q.minutes >= 1 && q.minutes <= 60 &&
+    (q.sort == "memory" || q.sort == "cpu") && q.app.len() <= 128 &&
+    (q.name != "app_details" || !q.app.is_empty())
+}
+
+fn allows(name: str, key: str, addresses: bool) -> bool {
+    match name {
+        "top_processes" => key == "limit" || key == "sort"
+        "network_connections" => key == "limit" || key == "app" || (addresses && key == "include_addresses")
+        "app_details" => key == "limit" || key == "app"
+        "resource_history" => key == "minutes"
+        _ => false
+    }
+}
+
+struct Row {
+    pid: u32
+    app: str
+    name: str
+    bytes: u64
+    cpu: Option<f64>
+    rank: u64
+    peers: Vec<Peer> = []
+}
+
+@derive(std.Json)
+struct Peer { address: str, port: u16 }
+
+fn network(q: Query, mut rows: Vec<Row>) -> str needs { bloodtrail.sys.Sys } {
+    let ids: Vec<u32> = []
+    let index: Map<u32,u64> = Map.new()
+    for i in 0..rows.len() {
+        ids.push(rows[i].pid)
+        index.insert(rows[i].pid, i)
+        rows[i].rank = 0
+    }
+    let denied: u64 = 0
+    let truncated = false
+    let conns = endpoints(ids, mut denied, mut truncated)
+    for c in conns {
+        let .Some(i) = index.lookup(c.pid) else { continue }
+        rows[i].rank += 1
+        if q.addresses {
+            if rows[i].peers.len() < q.limit { rows[i].peers.push(Peer { address: c.addr.clone(), port: c.port }) }
+            else { truncated = true }
+        }
+    }
+    rows.sort_by { a, b => b.rank.cmp(a.rank) }
+    let result: Vec<str> = []
+    for r in rows {
+        if r.rank == 0 { break }
+        if result.len() >= q.limit { truncated = true; break }
+        let extra = if q.addresses { ",\"peers\":${std.json.encode(r.peers)}" } else { "" }
+        result.push("{\"pid\":${r.pid},\"app\":${std.json.encode(r.app)},\"established\":${r.rank}$extra}")
+    }
+    let data = std.text.join(result, ",")
+    "{\"sampled_at_ms\":${now()},\"processes\":[$data],\"checked\":${ids.len()-denied},\"denied\":$denied,\"truncated\":$truncated}"
+}
+
+fn processes(q: Query) -> str needs { Local, bloodtrail.sys.Sys, std.sys.Clock } {
+    let cpu = q.name == "app_details" || (q.name == "top_processes" && q.sort == "cpu")
+    let prev: Map<str,u64> = Map.new()
+    let start = Counts {}
+    if cpu {
+        let .Some(ps) = bloodtrail.sys.snapshot() else { return "" }
+        for p in ps { if p.readable { prev.insert(bloodtrail.model.cpu_key(p), p.cpu) } }
+        start = counters()
+        std.time.sleep(std.time.millis(250))
+    }
+    let .Some(ps) = bloodtrail.sys.snapshot() else { return "" }
+    let end = counters()
+    if cpu && (end.total <= start.total || start.time == 0 || end.time <= start.time) { return "" }
+    let rows: Vec<Row> = []
+    let filter = std.text.lower(q.app)
+    for p in ps {
+        if !p.readable || Local.mine(p.pid, p.session) == 0 { continue }
+        let app = if p.path is .Some(path) { bloodtrail.model.stem(path) } else { bloodtrail.model.stem(p.name) }
+        if !filter.is_empty() && !std.text.lower(app).contains(filter) && !std.text.lower(p.name).contains(filter) { continue }
+        let share: Option<f64> = .None
+        let rank = p.private_ws
+        if cpu {
+            if prev.lookup(bloodtrail.model.cpu_key(p)) is .Some(old) {
+                if p.cpu >= old {
+                    share = .Some(pct(p.cpu - old, end.total - start.total))
+                    if q.name == "top_processes" { rank = p.cpu - old }
+                }
+            }
+            if q.name == "top_processes" && share.is_none() { continue }
+        }
+        rows.push(Row { pid: p.pid, app: move app, name: p.name.clone(), bytes: p.private_ws, cpu: share, rank })
+    }
+    if q.name == "network_connections" { return network(q, mut rows) }
+    rows.sort_by { a, b => b.rank.cmp(a.rank) }
+    let result: Vec<str> = []
+    for r in rows {
+        if result.len() >= q.limit { break }
+        let extra = if cpu { ",\"cpu_percent\":${std.json.encode(r.cpu)}" } else { "" }
+        result.push("{\"pid\":${r.pid},\"process\":${std.json.encode(r.name)},\"app\":${std.json.encode(r.app)},\"footprint_bytes\":${r.bytes}$extra}")
+    }
+    let data = std.text.join(result, ",")
+    let extra = if cpu { ",\"cpu_window_ms\":${end.time-start.time}" } else { "" }
+    "{\"sampled_at_ms\":${now()},\"matched\":${rows.len()},\"processes\":[$data]$extra}"
+}
+
+fn query(q: Query, c: Cache) -> str needs { Local, bloodtrail.sys.Sys, std.sys.Clock } {
+    match q.name {
+        "system_status" => std.json.encode(status(c))
+        "system_diagnose" => diagnosis(status(c))
+        "resource_history" => {
+            if c.owner { return summarize(c, q.minutes, now()) }
+            let reply = request(q.minutes)
+            if reply.is_empty() { return r#"{"samples":[],"available":false,"reason":"Start serve or mcp first"}"# }
+            reply
+        }
+        "disk" => {
+            let s = Sample {}
+            read_disk(mut s)
+            "{\"disk_free_bytes\":${std.json.encode(s.disk_free_bytes)},\"disk_total_bytes\":${std.json.encode(s.disk_total_bytes)}}"
+        }
+        "memory" => {
+            let s = Sample {}
+            read_memory(mut s)
+            "{\"memory_total_bytes\":${std.json.encode(s.memory_total_bytes)},\"memory_used_bytes\":${std.json.encode(s.memory_used_bytes)},\"memory_pressure\":${std.json.encode(s.memory_pressure)},\"memory_psi_some_avg10_percent\":${std.json.encode(s.memory_psi_some_avg10_percent)},\"swap_used_bytes\":${std.json.encode(s.swap_used_bytes)}}"
+        }
+        "cpu" => {
+            let s = status(c)
+            "{\"cpu_percent\":${std.json.encode(s.cpu_percent)},\"cpu_window_ms\":${std.json.encode(s.cpu_window_ms)},\"sample_age_ms\":${s.sample_age_ms},\"sampled_at_ms\":${s.sampled_at_ms},\"source\":${std.json.encode(s.source)}}"
+        }
+        _ => processes(q)
+    }
+}

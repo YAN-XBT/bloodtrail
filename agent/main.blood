@@ -1,0 +1,118 @@
+namespace bloodtrail.agent
+
+const HELP: str = r#"Usage: bt-agent COMMAND [--json]
+  status                       CPU, memory, swap and disk with sample age
+  cpu | memory [--top N]       system metric, or top N processes (1...50)
+  disk                         free and total bytes
+  app --app NAME [--top N]     match process or app name
+  network [--app NAME] [--top N] [--addresses]   established TCP by process
+  history [--last 30m]         aggregate history (1...60 minutes)
+  diagnose                     threshold checks on one sample
+  serve                        collect totals every two seconds until stopped
+  mcp [--allow-addresses]      read-only MCP server over stdio
+Query output is JSON by default. Names are case-insensitive substrings.
+"#
+
+fn number(s: str) -> u64 { std.num.parse_u64(s) catch { std.Malformed => 0, std.Overflow => 0 } }
+
+fn command(args: Vec<str>) -> Option<Query> {
+    let name = match args[0] {
+        "status" => "system_status"
+        "cpu" | "memory" => if args.contains("--top") { "top_processes" } else { args[0].clone() }
+        "disk" => "disk"
+        "app" => "app_details"
+        "network" => "network_connections"
+        "history" => "resource_history"
+        "diagnose" => "system_diagnose"
+        _ => { return .None }
+    }
+    let q = Query { name: move name }
+    if args[0] == "memory" { q.sort = "memory" }
+    let seen: Set<str> = Set.new()
+    let i: u64 = 1
+    while i < args.len() {
+        let flag = args[i].clone()
+        if !seen.insert(flag.clone()) { return .None }
+        i += 1
+        if flag == "--json" { continue }
+        if flag == "--addresses" && allows(q.name, "include_addresses", true) { q.addresses = true; continue }
+        if i >= args.len() || args[i].starts_with("--") { return .None }
+        let value = args[i].clone()
+        i += 1
+        if flag == "--top" && allows(q.name, "limit", true) { q.limit = number(value); continue }
+        if flag == "--app" && allows(q.name, "app", true) && !value.trim().is_empty() { q.app = move value; continue }
+        if flag == "--last" && allows(q.name, "minutes", true) && value.ends_with("m") {
+            q.minutes = number(value[0..value.len()-1])
+            continue
+        }
+        return .None
+    }
+    if valid(q) { .Some(move q) } else { .None }
+}
+
+fn output(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$text\n")?
+}
+
+fn error(message: str) needs { std.sys.Stdio, std.sys.Process } {
+    std.sys.Stdio.eprintln(message)
+    std.sys.Process.exit(1)
+}
+
+// One owner samples and handles local requests. Stdio clients can share it;
+// when the owner itself is an MCP server, its queries use its cache directly.
+priv fn serve(mcp: bool, addresses: bool) needs { Local, bloodtrail.sys.Sys, std.sys.Clock, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
+    let c = Cache { owner: Local.listen() == 1 }
+    if c.owner {
+        c.prev = counters()
+        std.time.sleep(std.time.millis(250))
+        tick(mut c)
+    } else if !mcp { error("Collector already running or private transport unavailable"); return }
+    if !mcp { output("ready")? }
+    let phase: u64 = 0
+    let buf = Vec.filled<u8>(8192, 0)
+    let line = std.bytes.Bytes.new()
+    loop {
+        let time = now()
+        if c.owner && (time >= c.next || c.next > time + 2000) { tick(mut c) }
+        let timeout = if c.owner && c.next > time { std.num.min(c.next-time, 2000).to_i32() } else { 2000 }
+        let n = Local.wait(if mcp { 1 } else { 0 }, timeout, mut buf)
+        if n == -1 { return }
+        if n == 0 { continue }
+        if n < -1 {
+            let minutes = (-2-n).to_u64()
+            let answer = if minutes == 0 { std.json.encode(c.points[c.points.len()-1]) } else { summarize(c, minutes, now()) }
+            Local.reply(answer)
+            continue
+        }
+        for i in 0..n.to_u64() {
+            if buf[i] != 10 {
+                if line.len() >= 1048576 { error("MCP message exceeds 1 MiB"); return }
+                line.push_byte(buf[i])
+                continue
+            }
+            let text = line.to_str() catch { Malformed => {
+                line.clear()
+                output(failure("null", -32700, "Invalid UTF-8"))?
+                continue
+            } }
+            line.clear()
+            let reply = rpc(text, mut phase, addresses, c) catch { std.json.Bad { .. } => failure("null", -32700, "Parse error") }
+            if !reply.is_empty() { output(reply)? }
+        }
+    }
+}
+
+fn run() needs { Local, bloodtrail.sys.Sys, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.is_empty() || args[0] == "--help" || args[0] == "-h" { output(HELP)?; return }
+    if args[0] == "serve" && args.len() == 1 { serve(false, false)?; return }
+    if args[0] == "mcp" && (args.len() == 1 || (args.len() == 2 && args[1] == "--allow-addresses")) {
+        serve(true, args.len() == 2)?
+        return
+    }
+    let .Some(q) = command(args) else { error(HELP); return }
+    let result = query(q, Cache {})
+    if result.is_empty() { error("Process or CPU counters unavailable"); return }
+    output(result)?
+}

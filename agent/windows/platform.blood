@@ -1,0 +1,26 @@
+namespace bloodtrail.agent
+
+const PLATFORM: str = "windows"
+const EPOCH: u64 = 116444736000000000
+
+fn psi() -> Option<f64> { .None }
+
+fn counters() -> Counts needs { bloodtrail.sys.Sys } {
+    let .Some(c) = bloodtrail.sys.cpu_times() else { return Counts {} }
+    Counts { total: c.1 + c.2, idle: c.0, time: now() }
+}
+
+fn endpoints(_ids: Vec<u32>, mut _denied: u64, mut truncated: bool) -> Vec<bloodtrail.model.Conn> needs { bloodtrail.sys.Sys } {
+    let rows: Vec<bloodtrail.model.Conn> = []
+    if bloodtrail.sys.tcp(2) is .Some(b) { rows.append_move(bloodtrail.model.endpoints4(b.view_of(), true)) }
+    else { truncated = true }
+    if bloodtrail.sys.tcp(23) is .Some(b) { rows.append_move(bloodtrail.model.endpoints6(b.view_of(), true)) }
+    else { truncated = true }
+    rows
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } { provide { bloodtrail.sys.Sys } { provide { Local } {
+        run()?
+    } } }
+}

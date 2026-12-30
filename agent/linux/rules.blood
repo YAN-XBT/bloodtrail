@@ -1,0 +1,4 @@
+namespace bloodtrail.model
+
+// Linux's comm is a short task name, not a path.
+pub fn stem(name: str) -> str { name.clone() }

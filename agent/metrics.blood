@@ -1,0 +1,170 @@
+namespace bloodtrail.agent
+
+extern service Local {
+    fn ticks(mut total: u64, mut idle: u64) -> i32 = "bt_ticks"
+    fn pressure() -> i32 = "bt_pressure"
+    fn swap() -> i64 = "bt_swap"
+    fn mine(pid: u32, session: u32) -> i32 = "bt_mine"
+    fn listen() -> i32 = "bt_listen"
+    fn wait(mcp: i32, timeout: i32, mut buf: [u8]) -> i32 = "bt_wait"
+    fn request(minutes: u8, mut buf: [u8]) -> i32 = "bt_request"
+    fn reply(data: [u8]) = "bt_reply"
+}
+
+fn now() -> u64 needs { bloodtrail.sys.Sys } { (bloodtrail.sys.now() - EPOCH) / 10000 }
+
+@derive(Copy)
+struct Counts { total: u64 = 0, idle: u64 = 0, time: u64 = 0 }
+
+@derive(std.Json)
+struct Sample {
+    platform: str = ""
+    sampled_at_ms: u64 = 0
+    cpu_percent: Option<f64> = .None
+    cpu_window_ms: Option<u64> = .None
+    memory_total_bytes: Option<u64> = .None
+    memory_used_bytes: Option<u64> = .None
+    memory_pressure: Option<str> = .None
+    memory_psi_some_avg10_percent: Option<f64> = .None
+    swap_used_bytes: Option<u64> = .None
+    disk_total_bytes: Option<u64> = .None
+    disk_free_bytes: Option<u64> = .None
+    source: str = "direct"
+    sample_age_ms: u64 = 0
+}
+
+fn pct(busy: u64, total: u64) -> f64 {
+    bloodtrail.model.permille(busy, total).to_f64() / 10.0
+}
+
+fn measure(old: Counts, last: Counts) -> Sample needs { Local, bloodtrail.sys.Sys } {
+    let s = Sample { platform: PLATFORM, sampled_at_ms: now() }
+    if old.time > 0 && last.time > old.time && last.total > old.total && last.idle >= old.idle {
+        let all = last.total - old.total
+        let idle = last.idle - old.idle
+        if idle <= all {
+            s.cpu_percent = .Some(pct(all - idle, all))
+            s.cpu_window_ms = .Some(last.time - old.time)
+        }
+    }
+    read_memory(mut s)
+    read_disk(mut s)
+    s
+}
+
+fn read_disk(mut s: Sample) needs { bloodtrail.sys.Sys } {
+    if bloodtrail.sys.system_disk() is .Some(d) {
+        s.disk_free_bytes = .Some(d.0)
+        s.disk_total_bytes = .Some(d.1)
+    }
+}
+
+fn read_memory(mut s: Sample) needs { Local, bloodtrail.sys.Sys } {
+    s.memory_psi_some_avg10_percent = psi()
+    if bloodtrail.sys.memory_use() is .Some(m) {
+        s.memory_total_bytes = .Some(m.0)
+        s.memory_used_bytes = .Some(m.1)
+    }
+    s.memory_pressure = match Local.pressure() {
+        1 => .Some("normal")
+        2 => .Some("warning")
+        4 => .Some("critical")
+        _ => .None
+    }
+    let swap = Local.swap()
+    if swap >= 0 { s.swap_used_bytes = .Some(swap.to_u64()) }
+}
+
+@derive(Copy, std.Json)
+struct Bucket {
+    end_ms: u64 = 0
+    count: u64 = 0
+    cpu_peak_percent: Option<f64> = .None
+    memory_peak_bytes: Option<u64> = .None
+    disk_min_free_bytes: Option<u64> = .None
+}
+
+struct Cache {
+    owner: bool = false
+    prev: Counts = Counts {}
+    next: u64 = 0
+    points: Vec<Sample> = []
+}
+
+fn tick(mut c: Cache) needs { Local, bloodtrail.sys.Sys } {
+    let last = counters()
+    let s = measure(c.prev, last)
+    c.prev = last
+    if !c.points.is_empty() && c.points[c.points.len()-1].sampled_at_ms > s.sampled_at_ms { c.points.clear() }
+    let trim: u64 = 0
+    while trim < c.points.len() && (c.points.len() - trim >= 1800 || c.points[trim].sampled_at_ms + 3600000 < s.sampled_at_ms) {
+        trim += 1
+    }
+    if trim > 0 { c.points = c.points.slice(trim, c.points.len()) }
+    c.next = s.sampled_at_ms + 2000
+    c.points.push(move s)
+}
+
+fn summarize(c: Cache, minutes: u64, time: u64) -> str {
+    let groups: Vec<Bucket> = []
+    let previous = minutes
+    for p in c.points {
+        if p.sampled_at_ms > time { continue }
+        let index = (time - p.sampled_at_ms) / 60000
+        if index >= minutes { continue }
+        if index != previous { groups.push(Bucket {}); previous = index }
+        let i = groups.len() - 1
+        groups[i].end_ms = p.sampled_at_ms
+        groups[i].count += 1
+        if p.cpu_percent is .Some(v) { if groups[i].cpu_peak_percent.unwrap_or(0.0) <= v { groups[i].cpu_peak_percent = .Some(v) } }
+        if p.memory_used_bytes is .Some(v) { groups[i].memory_peak_bytes = .Some(std.num.max(v, groups[i].memory_peak_bytes.unwrap_or(0))) }
+        if p.disk_free_bytes is .Some(v) { groups[i].disk_min_free_bytes = .Some(std.num.min(v, groups[i].disk_min_free_bytes.unwrap_or(v))) }
+    }
+    "{\"available\":true,\"minutes\":$minutes,\"samples\":${std.json.encode(groups)}}"
+}
+
+fn request(minutes: u64) -> str needs { Local } {
+    let buf = Vec.filled<u8>(65536, 0)
+    let n = Local.request(minutes.to_u8(), mut buf)
+    if n <= 0 { return "" }
+    std.text.from_utf8_slice(buf.view_of()[0..n.to_u64()]) catch { Malformed => { return "" } }
+}
+
+fn status(c: Cache) -> Sample needs { Local, bloodtrail.sys.Sys, std.sys.Clock } {
+    let s = if c.owner { c.points[c.points.len()-1].clone() } else {
+        std.json.decode<Sample>(request(0)) catch { std.json.Bad { .. } => Sample {} }
+    }
+    let time = now()
+    if s.sampled_at_ms <= time && time - s.sampled_at_ms <= 6000 {
+        s.sample_age_ms = time - s.sampled_at_ms
+        s.source = "collector"
+        return s
+    }
+    let old = counters()
+    std.time.sleep(std.time.millis(250))
+    measure(old, counters())
+}
+
+fn diagnosis(s: Sample) -> str {
+    let flags: Vec<str> = []
+    let missing: Vec<str> = []
+    if s.cpu_percent is .Some(v) { if v >= 85.0 { flags.push("CPU at or above 85%") } } else { missing.push("cpu_percent") }
+    if s.memory_pressure is .Some(p) { if p != "normal" { flags.push("Memory pressure: $p") } } else { missing.push("memory_pressure") }
+    if s.swap_used_bytes.is_none() { missing.push("swap_used_bytes") }
+    if s.disk_free_bytes is .Some(d) { if d < 10737418240 { flags.push("Less than 10 GiB available") } } else { missing.push("disk_free_bytes") }
+    "{\"status\":${std.json.encode(s)},\"findings\":${std.json.encode(flags)},\"unavailable\":${std.json.encode(missing)}}"
+}
+
+test "History preserves peaks and gaps, excludes expired and future samples" {
+    let c = Cache { points: [
+        Sample { sampled_at_ms: 1 },
+        Sample { sampled_at_ms: 70000, cpu_percent: .Some(72.0) },
+        Sample { sampled_at_ms: 71000, cpu_percent: .Some(3.0) },
+        Sample { sampled_at_ms: 200001 }
+    ] }
+    let text = summarize(c, 3, 200000)
+    let rows = std.json.Cursor.new(text).field("samples")?.decode<Vec<Bucket>>()?
+    assert rows.len() == 1
+    assert rows[0].count == 2
+    assert rows[0].cpu_peak_percent.unwrap_or(0.0) == 72.0
+}

@@ -1,0 +1,112 @@
+namespace bloodtrail.agent
+
+fn descriptions() -> Map<str,str> {
+    let d: Map<str,str> = Map.new()
+    d.insert("system_status", "CPU share of total capacity, memory, pressure, swap and disk in bytes, with sample age. Unsupported metrics are null.")
+    d.insert("top_processes", "Rank your readable processes by CPU share of total capacity or memory bytes.")
+    d.insert("app_details", "Show matching processes, largest memory first, including CPU share.")
+    d.insert("network_connections", "Established TCP counts for your readable processes, including local sockets.")
+    d.insert("resource_history", "One-minute buckets of peak CPU and RAM and minimum free disk during this collector session. Missing intervals are omitted.")
+    d.insert("system_diagnose", "Flag CPU >=85%, elevated memory pressure or <10 GiB free disk in one sample.")
+    d
+}
+
+fn tools(addresses: bool) -> str {
+    let desc = descriptions()
+    let fields: Map<str,str> = Map.new()
+    fields.insert("limit", r#"{"type":"integer","minimum":1,"maximum":50,"default":5}"#)
+    fields.insert("minutes", r#"{"type":"integer","minimum":1,"maximum":60,"default":30}"#)
+    fields.insert("sort", r#"{"type":"string","enum":["cpu","memory"],"default":"cpu"}"#)
+    fields.insert("app", r#"{"type":"string","minLength":1,"maxLength":128,"description":"Case-insensitive app or process name substring"}"#)
+    fields.insert("include_addresses", r#"{"type":"boolean","default":false}"#)
+    let items: Vec<str> = []
+    for name in desc.keys_view() {
+        let props: Vec<str> = []
+        for key in fields.keys_view() {
+            if allows(name, key, addresses) {
+                let schema = fields.lookup(key).unwrap_or("")
+                props.push("\"$key\":$schema")
+            }
+        }
+        let properties = std.text.join(props, ",")
+        let required = if name == "app_details" { "[\"app\"]" } else { "[]" }
+        let description = std.json.encode(desc.lookup(name))
+        let schema = "{\"type\":\"object\",\"properties\":{$properties},\"additionalProperties\":false,\"required\":$required}"
+        items.push("{\"name\":\"$name\",\"description\":$description,\"inputSchema\":$schema,\"annotations\":{\"readOnlyHint\":true,\"destructiveHint\":false,\"openWorldHint\":false}}")
+    }
+    let list = std.text.join(items, ",")
+    "{\"tools\":[$list]}"
+}
+
+fn arguments(params: std.json.Cursor, addresses: bool) -> Option<Query> fails { std.json.Bad } {
+    let name = params.field("name")?.as_str()?
+    if !descriptions().contains(name) { return .None }
+    let q = Query { name: name.clone() }
+    if params.get_field("arguments")? is .Some(args) {
+        let input = args
+        let seen: Set<str> = Set.new()
+        loop {
+            let .Some(field) = input.next_field()? else { break }
+            let key = field.key_str()?
+            if !allows(name, key, addresses) || !seen.insert(key.clone()) { return .None }
+            match key {
+                "limit" => { q.limit = field.value.as_u64()? }
+                "minutes" => { q.minutes = field.value.as_u64()? }
+                "app" => {
+                    q.app = field.value.as_str()?
+                    if q.app.trim().is_empty() { return .None }
+                }
+                "sort" => { q.sort = field.value.as_str()? }
+                "include_addresses" => { q.addresses = field.value.as_bool()? }
+                _ => { return .None }
+            }
+        }
+    }
+    if valid(q) { .Some(move q) } else { .None }
+}
+
+fn failure(id: str, code: i32, message: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${std.json.encode(message)}}}"
+}
+
+fn success(id: str, result: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}"
+}
+
+fn rpc(text: str, mut phase: u64, addresses: bool, cache: Cache) -> str needs { Local, bloodtrail.sys.Sys, std.sys.Clock } fails { std.json.Bad } {
+    let root = std.json.Cursor.new(text)
+    let check = root
+    check.skip_value()?
+    if !check.at_end() { return failure("null", -32700, "Parse error") }
+    if root.str_or("jsonrpc", "")? != "2.0" { return failure("null", -32600, "Invalid Request") }
+    let method = root.field("method")?.as_str()?
+    let .Some(key) = root.get_field("id")? else {
+        if method == "notifications/initialized" && phase == 1 { phase = 2 }
+        return ""
+    }
+    let id = match key.kind()? {
+        .Number => std.json.encode(key.as_i64()?)
+        .Str => std.json.encode(key.as_str()?)
+        _ => { return failure("null", -32600, "Invalid ID") }
+    }
+    if method == "ping" { return success(id, "{}") }
+    if method == "initialize" {
+        if phase != 0 { return failure(id, -32602, "Already initialized") }
+        let requested = root.field("params")?.field("protocolVersion")?.as_str()?
+        let version = match requested {
+            "2024-11-05" | "2025-03-26" | "2025-06-18" => requested.clone()
+            _ => "2025-11-25"
+        }
+        phase = 1
+        return success(id, "{\"protocolVersion\":\"$version\",\"capabilities\":{\"tools\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"bloodtrail\",\"version\":\"0.1.0\"}}")
+    }
+    if phase != 2 { return failure(id, -32002, "Initialize first") }
+    if method == "tools/list" { return success(id, tools(addresses)) }
+    if method != "tools/call" { return failure(id, -32601, "Method not found") }
+    let parsed = arguments(root.field("params")?, addresses) catch { std.json.Bad { .. } => Option<Query>.None }
+    let .Some(q) = parsed else { return failure(id, -32602, "Unknown tool or invalid arguments") }
+    let answer = query(q, cache)
+    let failed = answer.is_empty()
+    let content = if failed { "Process or CPU counters unavailable" } else { answer }
+    success(id, "{\"isError\":$failed,\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(content)}}]}")
+}
