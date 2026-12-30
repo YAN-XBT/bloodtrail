@@ -1,0 +1,225 @@
+/// What the program asks of Linux, through `linux.c`. Nothing here deletes files or connects to anything.
+/// Three calls change something, each only after a yes in the window: `ask_close`, `stop` and `switch_agent`.
+namespace bloodtrail.sys
+
+pub extern service Sys {
+    fn now() -> u64 = "bt_now"
+    fn own_pid() -> u32 = "bt_own_pid"
+    fn memory(mut total: u64, mut used: u64) -> i32 = "bt_memory"
+    fn cpu(mut idle: u64, mut kernel: u64, mut user: u64) -> i32 = "bt_cpu"
+    fn disk(mut avail: u64, mut total: u64) -> i32 = "bt_disk"
+    fn procs(mut out: [u64]) -> i64 = "bt_procs"
+    fn path(pid: u32, mut out: [u8]) -> u64 = "bt_path"
+    fn started(pid: u32) -> u64 = "bt_started"
+    fn tcp(pid: u32, mut out: [u8]) -> i64 = "bt_tcp"
+    fn apps(mut out: [u64]) -> i64 = "bt_apps"
+    fn quit(pid: u32) -> i32 = "bt_quit"
+    fn kill(pid: u32, born: u64) -> i32 = "bt_kill"
+    fn home(mut out: [u8]) -> u64 = "bt_home"
+    fn temp(mut out: [u8]) -> u64 = "bt_temp"
+    fn exists(p: [u8]) -> i32 = "bt_exists"
+    fn dir_open(p: [u8]) -> u64 = "bt_dir_open"
+    fn dir_next(d: u64, mut out: [u8], mut size: u64, mut kind: u32) -> u64 = "bt_dir_next"
+    fn dir_close(d: u64) = "bt_dir_close"
+    fn agent(p: [u8], mut out: [u8], mut flags: u32) -> u64 = "bt_agent"
+    fn disabled(mut out: [u8]) -> i64 = "bt_disabled"
+    fn switch(label: [u8], on: i32) -> i32 = "bt_switch"
+    fn mic(mut out: [u64]) -> i64 = "bt_mic"
+}
+
+/// Words and measures that differ between systems.
+pub const SYSTEM: str = "Linux"
+pub const OTHER: str = "Linux and other"
+pub const TCP_NOTE: str = "tcp only, your own programs"
+pub const QUIET_1: str = "It has no window or menu bar icon to ask."
+pub const QUIET_2: str = "If it has its own way to quit, use that: it is safer."
+pub const ASK_1: str = "This sends SIGTERM, like Ctrl+C."
+pub const STAYS: str = "or it keeps working in the background."
+pub const FIXED_BY: str = "You can switch it off here: autostart."
+pub const HERE: str = "this pc"
+/// Clear of the three round window buttons, also in the smallest window.
+pub const LOGO_X: f32 = 100.0
+/// DejaVu Sans Mono is the monospace font most Linux systems ship.
+pub const MONO_FONT: str = "DejaVu Sans Mono"
+pub const MONO_FIT: f32 = 1.0
+pub const MONO_UP: f32 = 0.92
+
+fn text(b: Vec<u8>, n: u64) -> str { std.text.from_utf8_slice(b.view_of()[0..std.num.min(n, b.len())]) catch { Malformed => "" } }
+
+/// Before the window opens. Nothing to do on Linux.
+pub fn prepare() {}
+
+pub fn now() -> u64 needs { Sys } { Sys.now() }
+
+/// Linux keeps its own programs here.
+pub fn system_root() -> str { "/usr/" }
+
+/// (total, used) bytes.
+pub fn memory_use() -> Option<(u64, u64)> needs { Sys } {
+    let t: u64 = 0
+    let u: u64 = 0
+    if Sys.memory(mut t, mut u) == 0 { return .None }
+    .Some((t, u))
+}
+
+/// (idle, system including idle, user) in 100 ns units.
+pub fn cpu_times() -> Option<(u64, u64, u64)> needs { Sys } {
+    let i: u64 = 0
+    let k: u64 = 0
+    let u: u64 = 0
+    if Sys.cpu(mut i, mut k, mut u) == 0 { return .None }
+    .Some((i, k, u))
+}
+
+/// (free, total) bytes of the disk the system is on.
+pub fn system_disk() -> Option<(u64, u64)> needs { Sys } {
+    let a: u64 = 0
+    let t: u64 = 0
+    if Sys.disk(mut a, mut t) == 0 { return .None }
+    .Some((a, t))
+}
+
+/// Every process. Linux shows memory and CPU of other users' processes, but not their paths.
+pub fn snapshot() -> Option<Vec<bloodtrail.model.Proc>> needs { Sys } {
+    let room: u64 = 2048
+    for _try in 0..5u64 {
+        let raw = Vec.filled<u64>(room * 9, 0)
+        let n = Sys.procs(mut raw)
+        if n < 0 { return .None }
+        if n.to_u64() > room { room = n.to_u64() + 256; continue }
+        let out: Vec<bloodtrail.model.Proc> = []
+        for i in 0..n.to_u64() {
+            let at = i * 9
+            let p = bloodtrail.model.Proc { pid: raw[at].to_u32(), ppid: raw[at + 1].to_u32(), session: raw[at + 2].to_u32(), created: raw[at + 3], cpu: raw[at + 4], private_ws: raw[at + 5], readable: raw[at + 6] == 1, name: short_name(raw[at + 7], raw[at + 8]) }
+            if p.readable {
+                p.path = full_path(p.pid)
+                if p.path is .Some(f) { p.name = bloodtrail.model.file_name(f) }
+            }
+            out.push(move p)
+        }
+        return .Some(move out)
+    }
+    .None
+}
+
+fn short_name(a: u64, b: u64) -> str {
+    let out: Vec<u8> = []
+    for w in [a, b] { for i in 0..8u64 { let c = ((w >> (i * 8)) & 255).to_u8(); if c == 0 { return text(out, out.len()) }; out.push(c) } }
+    text(out, out.len())
+}
+
+fn full_path(pid: u32) -> Option<str> needs { Sys } {
+    let buf = Vec.filled<u8>(4096, 0)
+    let n = Sys.path(pid, mut buf)
+    if n == 0 { return .None }
+    .Some(text(buf, n))
+}
+
+/// `snapshot` has already filled in every path that belongs to a readable process.
+pub fn process_path(_pid: u32) -> Option<str> { .None }
+
+/// A Linux program is named by its file, not by a bundle description.
+pub fn description(_path: str) -> Option<str> { .None }
+
+/// Open connections of your own programs to other machines, and whether Linux showed all of those.
+pub fn connections() -> (Vec<bloodtrail.model.Conn>, bool) needs { Sys } {
+    let out: Vec<bloodtrail.model.Conn> = []
+    let complete = true
+    let .Some(ps) = snapshot() else { return (move out, false) }
+    let buf = Vec.filled<u8>(81920, 0)
+    for p in ps {
+        if !p.readable { continue }
+        let n = Sys.tcp(p.pid, mut buf)
+        if n < 0 { complete = false; continue }
+        bloodtrail.model.parse_linux_tcp(mut out, p.pid, buf.view_of(), n.to_u64())
+    }
+    (move out, complete)
+}
+
+pub struct Entry { pub name: str, pub dir: bool, pub link: bool, pub size: u64 }
+
+/// One folder listing, names and sizes only. `.None` if Linux refused.
+pub fn list(dir: str) -> Option<Vec<Entry>> needs { Sys } {
+    let d = Sys.dir_open(dir)
+    if d == 0 { return .None }
+    let out: Vec<Entry> = []
+    let buf = Vec.filled<u8>(1024, 0)
+    loop {
+        let size: u64 = 0
+        let kind: u32 = 0
+        let n = Sys.dir_next(d, mut buf, mut size, mut kind)
+        if n == 0 { break }
+        let name = text(buf, n)
+        // A name that is not text cannot be opened by name, so it is not followed.
+        let link = kind == 2 || name.is_empty()
+        out.push(Entry { name: move name, dir: kind == 1, link, size })
+    }
+    Sys.dir_close(d)
+    .Some(move out)
+}
+
+pub fn exists(path: str) -> bool needs { Sys } { Sys.exists(path) != 0 }
+
+pub fn home() -> str needs { Sys } {
+    let b = Vec.filled<u8>(1024, 0)
+    let n = Sys.home(mut b)
+    text(b, n)
+}
+
+pub fn temp() -> str needs { Sys } {
+    let b = Vec.filled<u8>(1024, 0)
+    let n = Sys.temp(mut b)
+    text(b, n)
+}
+
+/// When the process with this pid started. `.None` if it is gone.
+pub fn started(pid: u32) -> Option<u64> needs { Sys } {
+    let t = Sys.started(pid)
+    if t == 0 { .None } else { .Some(t) }
+}
+
+/// (program, pid) of everything that can be asked to quit.
+pub fn closers() -> Vec<(u64, u32)> needs { Sys } {
+    let raw = Vec.filled<u64>(1024, 0)
+    let n = Sys.apps(mut raw)
+    let out: Vec<(u64, u32)> = []
+    if n > 0 { for i in 0..n.to_u64() { out.push((raw[i], raw[i].to_u32())) } }
+    out
+}
+
+/// The same as Quit in the program's own menu.
+pub fn ask_close(w: u64) -> bool needs { Sys } { Sys.quit(w.to_u32()) != 0 }
+
+/// Ends one process if it is still the one that started at `born`. `.None` if that one is already gone,
+/// `.Some(false)` if Linux refused.
+pub fn stop(pid: u32, born: u64) -> Option<bool> needs { Sys } {
+    match Sys.kill(pid, born) { 1 => .Some(true), 0 => .Some(false), _ => .None }
+}
+
+/// (label, starts by itself, switched off in its file) of one autostart entry.
+pub fn agent(path: str) -> Option<(str, bool, bool)> needs { Sys } {
+    let b = Vec.filled<u8>(1024, 0)
+    let f: u32 = 0
+    let n = Sys.agent(path, mut b, mut f)
+    if n == 0 { return .None }
+    .Some((text(b, n), f & 1 != 0, f & 2 != 0))
+}
+
+pub fn disabled_text() -> Option<str> needs { Sys } {
+    let b = Vec.filled<u8>(262144, 0)
+    let n = Sys.disabled(mut b)
+    if n < 0 { return .None }
+    .Some(text(b, n.to_u64()))
+}
+
+pub fn switch_agent(label: str, on: bool) -> bool needs { Sys } { Sys.switch(label, if on { 1 } else { 0 }) != 0 }
+
+/// Processes using a microphone or a camera now. `.None` if Linux cannot say.
+pub fn mic_pids() -> Option<Vec<u32>> needs { Sys } {
+    let raw = Vec.filled<u64>(256, 0)
+    let n = Sys.mic(mut raw)
+    if n < 0 { return .None }
+    let out: Vec<u32> = []
+    for i in 0..n.to_u64() { out.push(raw[i].to_u32()) }
+    .Some(move out)
+}

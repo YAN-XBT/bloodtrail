@@ -1,0 +1,111 @@
+/// Sizes of folders that programs can rebuild. Reads names and sizes only, and never deletes.
+/// Folders that make Linux ask for permission (other users' homes) are left out.
+namespace bloodtrail.junk
+
+pub const KINDS: [str; 5] = ["Temp files", "Browser cache", "Discord cache", "Developer cache", "Trash"]
+
+pub struct Item {
+    pub kind: str
+    pub label: str
+    pub path: str
+    /// Space on the disk.
+    pub bytes: Option<u64>
+    pub files: u64 = 0
+    /// Folders Linux refused to list. Above zero, `bytes` is a lower bound.
+    pub denied: u64 = 0
+}
+
+/// Name, folder under ~/.cache, folder under ~/.config.
+const CHROMIUM: [(str, str, str); 5] = [
+    ("Chrome", "google-chrome", "google-chrome"),
+    ("Chromium", "chromium", "chromium"),
+    ("Brave", "BraveSoftware/Brave-Browser", "BraveSoftware/Brave-Browser"),
+    ("Vivaldi", "vivaldi", "vivaldi"),
+    ("Firefox", "mozilla/firefox", "mozilla/firefox"),
+]
+
+/// Kind, label, folder under your home.
+const FIXED: [(str, str, str); 8] = [
+    ("Discord cache", "Discord", ".config/discord/Cache"),
+    ("Discord cache", "Discord code", ".config/discord/Code Cache"),
+    ("Discord cache", "Discord GPU", ".config/discord/GPUCache"),
+    ("Developer cache", "npm", ".npm/_cacache"),
+    ("Developer cache", "Yarn", ".cache/yarn"),
+    ("Developer cache", "pip", ".cache/pip"),
+    ("Developer cache", "Go builds", ".cache/go-build"),
+    ("Developer cache", "Cargo registry", ".cargo/registry"),
+]
+
+fn found(mut out: Vec<Item>, kind: str, label: str, path: str) needs { bloodtrail.sys.Sys } {
+    if bloodtrail.sys.exists(path) { out.push(Item { kind: kind.clone(), label: label.clone(), path: path.clone(), bytes: .None }) }
+}
+
+fn profiles(root: str) -> Vec<str> needs { bloodtrail.sys.Sys } {
+    let out: Vec<str> = []
+    if bloodtrail.sys.exists(root) { if bloodtrail.sys.list(root) is .Some(es) {
+        for e in es { if e.dir && !e.link && (e.name == "Default" || e.name.starts_with("Profile ") || e.name.starts_with("chromium") || e.name.contains(".default")) { out.push(e.name.clone()) } }
+    } }
+    out
+}
+
+/// The folders present on this PC. Sizes are not measured yet.
+pub fn places() -> Vec<Item> needs { bloodtrail.sys.Sys } {
+    let out: Vec<Item> = []
+    let tmp = bloodtrail.sys.temp()
+    if !tmp.is_empty() { found(mut out, "Temp files", "Your temp folder", tmp) }
+    let home = bloodtrail.sys.home()
+    if home.is_empty() { return out }
+    for f in FIXED { found(mut out, f.0, f.1, "$home/${f.2}") }
+    for b in CHROMIUM {
+        let caches = "$home/.cache/${b.1}"
+        let data = "$home/.config/${b.2}"
+        for p in profiles(caches) {
+            found(mut out, "Browser cache", "${b.0} $p", "$caches/$p/Cache")
+            found(mut out, "Browser cache", "${b.0} $p code", "$caches/$p/Code Cache")
+        }
+        for p in profiles(data) { found(mut out, "Browser cache", "${b.0} $p GPU", "$data/$p/GPUCache") }
+        found(mut out, "Browser cache", "${b.0} shaders", "$data/ShaderCache")
+        found(mut out, "Browser cache", "${b.0} Skia shaders", "$data/GrShaderCache")
+    }
+    let fox = "$home/.cache/mozilla/firefox"
+    if bloodtrail.sys.exists(fox) { if bloodtrail.sys.list(fox) is .Some(es) {
+        for e in es { if e.dir && !e.link { found(mut out, "Browser cache", "Firefox ${e.name}", "$fox/${e.name}/cache2") } }
+    } }
+    out
+}
+
+/// Adds up file sizes under `it.path`, listing at most `budget` folders per call. True when finished.
+/// `todo` holds the folders still to visit and must start empty. Links are not followed, so nothing counts twice.
+pub fn step(mut it: Item, mut todo: Vec<str>, budget: u64) -> bool needs { bloodtrail.sys.Sys } {
+    if it.path.is_empty() { return true }
+    if todo.is_empty() { todo.push(it.path.clone()) }
+    for _i in 0..budget {
+        let dir = todo.pop() catch { NotFound => { return true } }
+        let top = dir == it.path
+        let .Some(es) = bloodtrail.sys.list(dir) else {
+            it.denied += 1
+            if top { return true }
+            continue
+        }
+        let sum = it.bytes.unwrap_or(0)
+        for e in es {
+            if e.dir { if !e.link { todo.push("$dir/${e.name}") } } else {
+                sum += e.size
+                it.files += 1
+            }
+        }
+        it.bytes = .Some(sum)
+    }
+    todo.is_empty()
+}
+
+pub fn measure(mut it: Item) needs { bloodtrail.sys.Sys } {
+    let todo: Vec<str> = []
+    while !step(mut it, mut todo, 64) {}
+}
+
+/// The Trash is only yours. Without read rights the size stays unknown.
+pub fn recycle() -> Item needs { bloodtrail.sys.Sys } {
+    let home = bloodtrail.sys.home()
+    Item { kind: KINDS[4].clone(), label: "Your Trash", path: if home.is_empty() { "" } else { "$home/.local/share/Trash/files" }, bytes: .None }
+}

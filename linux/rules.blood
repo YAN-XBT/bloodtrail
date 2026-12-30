@@ -1,0 +1,87 @@
+/// How Linux names programs, and which processes make up one app.
+namespace bloodtrail.model
+
+/// Linux has no `.app` bundles; a program is its own file.
+pub fn bundle(path: str) -> str { path.clone() }
+
+pub fn app_key(path: str) -> str { std.text.lower(bundle(path)) }
+
+pub fn file_name(path: str) -> str {
+    let from: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' { from = i + 1 } }
+    path[from..path.len()].clone()
+}
+
+/// `/opt/Google Chrome/chrome` reads as `chrome`.
+pub fn stem(path: str) -> str { file_name(bundle(path)) }
+
+/// Processes that start everything else. Ancestry stops here.
+fn is_shell(name: str) -> bool {
+    match std.text.ascii_lower_str(name) {
+        "systemd" | "init" | "kthreadd" => true
+        _ => false
+    }
+}
+
+/// A program is an app unless it lives in a folder that only holds the system's own files.
+/// `/usr/bin/` is left open: Firefox, VS Code and Steam live there.
+fn is_app(p: Proc, _root: str) -> bool {
+    let .Some(path) = p.path else { return false }
+    let low = std.text.lower(path)
+    for s in ["/usr/lib/", "/usr/libexec/", "/usr/sbin/", "/sbin/", "/lib/", "/lib64/", "/boot/"] { if low.starts_with(s) { return false } }
+    true
+}
+
+/// A game started by Steam is its own app, not part of Steam.
+fn stands_alone(p: Proc) -> bool {
+    if p.path is .Some(path) { std.text.lower(path).contains("/steamapps/common/") } else { false }
+}
+
+/// For each process, the index of the app it belongs to: its topmost ancestor that is not part of Linux.
+/// Processes Linux hides belong to none.
+pub fn owners(ps: Vec<Proc>, root: str) -> Vec<Option<u64>> {
+    let ix: Map<u32, u64> = Map.new()
+    for i in 0..ps.len() { ix.insert(ps[i].pid, i) }
+    let out: Vec<Option<u64>> = []
+    for i in 0..ps.len() {
+        let best: Option<u64> = .None
+        let cur = i
+        let depth: u64 = 0
+        while depth < 64 && ps[i].readable {
+            if is_shell(ps[cur].name) { break }
+            if is_app(ps[cur], root) { best = .Some(cur) }
+            if stands_alone(ps[cur]) { break }
+            let .Some(up) = ix.lookup(ps[cur].ppid) else { break }
+            // A parent younger than its child means the pid was reused.
+            if up == cur || ps[up].created > ps[cur].created || ps[up].pid <= 1 { break }
+            cur = up
+            depth += 1
+        }
+        out.push(best)
+    }
+    out
+}
+
+/// Closing any of these takes the desktop down.
+fn is_vital(name: str) -> bool {
+    match std.text.ascii_lower_str(name) {
+        "gnome-shell" | "plasma-kwin" | "kwin" | "kwin_wayland" | "xfwm4" | "mutter" | "weston" | "lightdm" | "gdm" | "sddm" => true
+        _ => is_shell(name) || name.is_empty()
+    }
+}
+
+/// Reads `n` records of 20 bytes: 4 or 6, 0, port, address. Loopback and unset addresses are skipped.
+pub fn parse_linux_tcp(mut out: Vec<Conn>, pid: u32, b: [u8], n: u64) {
+    for i in 0..n {
+        let r = i * 20
+        if r + 20 > b.len { break }
+        let port = port_be(b, r + 2)
+        if b[r] == 4 || mapped_v4(b, r + 4) {
+            let a = if b[r] == 4 { r + 4 } else { r + 16 }
+            if v4_outside(b, a) { out.push(Conn { pid, addr: v4_text(b, a), port }) }
+        } else {
+            let s = v6_text(b, r + 4)
+            if s != "::1" && s != "::" { out.push(Conn { pid, addr: move s, port }) }
+        }
+    }
+}

@@ -1,0 +1,51 @@
+namespace bloodtrail.model
+
+fn p(pid: u32, ppid: u32, path: str) -> Proc { Proc { pid, ppid, created: pid.to_u64(), private_ws: 10, path: .Some(path.clone()), name: file_name(path), session: 1000 } }
+
+test "names come from the file, not a bundle" {
+    let h = "/home/htaf/.local/share/Steam/steamapps/common/Portal 2/bin/linux64/portal2_linux"
+    assert bundle(h) == h && stem(h) == "portal2_linux" && file_name(h) == "portal2_linux"
+    assert stem("/usr/bin/firefox") == "firefox" && app_key("/usr/bin/Firefox") == "/usr/bin/firefox"
+}
+
+test "helpers join their app and the system stays apart" {
+    let ps: Vec<Proc> = [
+        p(1, 0, "/usr/lib/systemd/systemd"),
+        p(50, 1, "/usr/bin/firefox"),
+        p(51, 50, "/usr/lib/firefox/firefox"),
+        p(60, 1, "/opt/zoom/zoom"),
+        p(70, 1, "/usr/bin/code"),
+        p(71, 70, "/usr/share/code/code"),
+        p(80, 1, "/home/htaf/.local/share/Steam/Steam"),
+        p(81, 80, "/home/htaf/.local/share/Steam/steamapps/common/Portal 2/bin/linux64/portal2_linux"),
+    ]
+    let hidden = p(90, 1, "/opt/Root/root")
+    hidden.readable = false
+    ps.push(move hidden)
+    let a = group(ps, "/usr/", Map.new())
+    // firefox (50, 51), zoom (60), code (70, 71), Steam (80), and the Portal 2 game stands alone.
+    assert a.len() == 5
+    assert a[0].name == "firefox" && a[0].procs == 2
+    assert a[1].name == "zoom" && a[1].procs == 1
+    assert a[2].name == "code" && a[2].procs == 2
+    assert a[3].name == "Steam" && a[3].procs == 1
+    assert a[4].name == "portal2_linux" && a[4].procs == 1
+}
+
+test "connections skip this pc" {
+    let b = Vec.filled<u8>(80, 0)
+    let four: [u8; 8] = [4, 0, 1, 187, 8, 8, 4, 4]
+    for i in 0..8u64 { b[i] = four[i] }
+    b[20] = 4; b[24] = 127; b[27] = 1
+    b[40] = 6; b[59] = 1
+    b[60] = 6; b[62] = 0; b[63] = 80; b[64] = 32; b[65] = 1; b[79] = 5
+    let out: Vec<Conn> = []
+    parse_linux_tcp(mut out, 7, b.view_of(), 4)
+    assert out.len() == 2 && out[0].addr == "8.8.4.4" && out[0].port == 443
+    assert out[1].addr == "2001::5" && out[1].port == 80 && out[1].pid == 7
+}
+
+test "agents are shown without the company part" {
+    assert bloodtrail.startup.short("org.veertu.anka.addons.locale") == "anka.addons.locale"
+    assert bloodtrail.startup.short("org.a.b") == "b" && bloodtrail.startup.short("runner-provisioner") == "runner-provisioner"
+}

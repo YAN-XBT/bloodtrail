@@ -1,0 +1,12 @@
+/// Microphone and camera. Linux keeps no history that programs may read, so only a use happening now can be shown.
+/// Camera is left unknown: /dev/video* is shared, and no program can tell which one owns it.
+namespace bloodtrail.scan
+
+fn uses(mut apps: Vec<bloodtrail.model.App>) needs { bloodtrail.sys.Sys } {
+    let .Some(live) = bloodtrail.sys.mic_pids() else { return }
+    for i in 0..apps.len() {
+        let on = false
+        for m in apps[i].members { if live.contains(m.pid) { on = true } }
+        if on { apps[i].mic = .InUse }
+    }
+}

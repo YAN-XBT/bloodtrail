@@ -1,0 +1,64 @@
+/// Programs that start when you sign in: autostart .desktop files of this user and of all users.
+/// systemd user units cannot be switched without admin rights and are not listed.
+namespace bloodtrail.startup
+
+/// How an entry can be switched. On Linux every listed one is a `Switch`: it changes only your own sign-in.
+@derive(Copy, Eq) pub enum How { Fixed, Switch, Store }
+
+pub struct Item {
+    pub name: str, pub from: str, pub on: Option<bool>
+    pub how: How = .Fixed
+    /// The agent's file.
+    pub place: str = ""
+    /// The agent's label.
+    pub value: str = ""
+}
+
+pub fn Item.id(it: bloodtrail.startup.Item) -> str { "${it.from}|${it.place}|${it.value}|${it.name}" }
+
+/// What `Hidden=` says about one entry: `.Some(true)` is switched off, `.None` is not mentioned.
+pub fn is_off(said: str, label: str) -> Option<bool> {
+    let want = "\"$label\" => "
+    let at = said.find(want) catch { NotFound => { return .None } }
+    let rest = said[at + want.len()..said.len()].clone()
+    .Some(rest.starts_with("disabled") || rest.starts_with("true"))
+}
+
+/// `org.company.product.part` reads as `product.part`: the start is the same for all of a company's entries.
+pub fn short(label: str) -> str {
+    let p = label.split(".")
+    if p.len() < 3 { return label.clone() }
+    let out = p[2].clone()
+    for i in 3..p.len() { out.push("."); out.push(p[i]) }
+    out
+}
+
+fn folder(mut out: Vec<Item>, dir: str, from: str, said: Option<str>) needs { bloodtrail.sys.Sys } {
+    if !bloodtrail.sys.exists(dir) { return }
+    let .Some(es) = bloodtrail.sys.list(dir) else { return }
+    for e in es {
+        if e.dir || !e.name.ends_with(".desktop") { continue }
+        let place = "$dir/${e.name}"
+        let .Some(a) = bloodtrail.sys.agent(place) else { continue }
+        // The others wait until something needs them.
+        if !a.1 { continue }
+        let on: Option<bool> = if said is .Some(s) { .Some(!(is_off(s, a.0) ?? a.2)) } else { .None }
+        out.push(Item { name: short(a.0), from: from.clone(), on, how: .Switch, place: move place, value: a.0.clone() })
+    }
+}
+
+pub fn items() -> Vec<Item> needs { bloodtrail.sys.Sys } {
+    let out: Vec<Item> = []
+    let said = bloodtrail.sys.disabled_text()
+    let home = bloodtrail.sys.home()
+    if !home.is_empty() { folder(mut out, "$home/.config/autostart", "your autostart", said) }
+    folder(mut out, "/etc/xdg/autostart", "all users autostart", said)
+    out
+}
+
+/// Flips the switch of one entry for your own sign-in; its file is never removed.
+/// False if it has gone or Linux refused.
+pub fn set(id: str, on: bool) -> bool needs { bloodtrail.sys.Sys } {
+    for it in items() { if it.id() == id { return bloodtrail.sys.switch_agent(it.value, on) } }
+    false
+}
