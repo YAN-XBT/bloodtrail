@@ -1,6 +1,6 @@
 # Runs the app, optionally moves or clicks in it, and saves pictures of its own window only.
 # Steps: "wait 500", "move x y", "click x y", "shot name", "key virtual-code", "size w h", "measure seconds"
-param([string]$Exe,[string]$OutDir,[string[]]$Steps)
+param([string]$Exe,[string]$OutDir,[string[]]$Steps,[string]$With="")
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
 using System;using System.Runtime.InteropServices;
@@ -13,7 +13,7 @@ public class W{[DllImport("user32.dll")]public static extern bool PrintWindow(In
 public struct R{public int L,T,Rt,B;}}
 "@
 [void][W]::SetProcessDPIAware()
-$p=Start-Process $Exe -PassThru; while(!$p.HasExited -and $p.MainWindowHandle -eq 0){Start-Sleep -Milliseconds 20;$p.Refresh()}
+$p=if($With){Start-Process $Exe -ArgumentList $With -PassThru}else{Start-Process $Exe -PassThru}; while(!$p.HasExited -and $p.MainWindowHandle -eq 0){Start-Sleep -Milliseconds 20;$p.Refresh()}
 if($p.HasExited){"exited $($p.ExitCode)";exit 1}; $h=$p.MainWindowHandle
 function Get-PointParam($x,$y){[IntPtr](([int]$y -shl 16) -bor [int]$x)}
 foreach($s in $Steps){$a=$s -split ' '; switch($a[0]){

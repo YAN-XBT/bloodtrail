@@ -1,4 +1,5 @@
 /// Plays the window by itself with made-up programs, for videos and pictures. Never part of the real app.
+/// With `still` after its name it stands still and follows the mouse and the keys instead.
 namespace bloodtrail.app
 
 const MB: u64 = 1048576
@@ -38,6 +39,8 @@ fn play(now: u64, base: u64, beat: u64, gone: str) -> bloodtrail.scan.Snapshot {
         all += c.4
         s.apps.push(move a)
     }
+    let others: [(str, u64, u64); 5] = [("desktop.exe", 410, 9), ("search.exe", 260, 2), ("services.exe", 190, 1), ("audio.exe", 64, 3), ("printing.exe", 22, 0)]
+    for r in others { s.rest.push(bloodtrail.model.Member { pid: (900 + r.1 * 4).to_u32(), name: r.0.clone(), mem: r.1 * MB, cpu: r.2, created: base - 360000000000 }) }
     s.mem_used = .Some(used)
     s.cpu_busy = .Some(busy)
     s.servers = .Some(all)
@@ -59,7 +62,7 @@ fn rubbish(part: u64) -> Vec<bloodtrail.junk.Item> {
 fn starters() -> Vec<bloodtrail.startup.Item> {
     let out: Vec<bloodtrail.startup.Item> = []
     for a in [("Game Launcher", true), ("Chat", true), ("Music", true), ("Cloud Sync", true), ("Updater", true), ("Printer Helper", true), ("Driver Tools", true), ("Meeting Assistant", false), ("Screenshot Tool", true)] {
-        out.push(bloodtrail.startup.Item { name: a.0.clone(), from: "your registry", on: .Some(a.1), how: .Switch, value: a.0.clone() })
+        out.push(bloodtrail.startup.Item { name: a.0.clone(), from: "your registry", on: .Some(a.1), how: .Switch, value: a.0.clone(), runs: "\"C:\\Program Files\\${a.0}\\${a.0}.exe\" --minimized", file: "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" })
     }
     out
 }
@@ -77,6 +80,9 @@ fn list_of(kind: str, junk: Vec<bloodtrail.junk.Item>) -> bloodtrail.clean.Job {
     }
     j
 }
+
+/// In the made-up home every folder is where it says.
+fn settle_roots(mut s: State) { for it in s.junk { if !it.path.is_empty() { s.roots.insert(it.path.clone(), it.path.clone()) } } }
 
 /// A point on the iris, `share` of the way round.
 fn seg(share: f32) -> (f32, f32) { let a = A0 + SPAN * share; (CX + 215.0 * std.f32.cos(a), CY + 215.0 * std.f32.sin(a)) }
@@ -120,8 +126,9 @@ fn pointer(s: State, mut v: ui.View<Msg>, g: Sheet) {
 fn ignore(mut _s: State, move _m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> { move c }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, bloodtrail.sys.Sys } {
+    provide { std.sys.Host } { provide { ui.WindowHost, bloodtrail.sys.Sys } {
         bloodtrail.sys.prepare()
+        let still = std.os.args().contains("still")
         let sh = ui.Window.open(1920.0, 1200.0, "BLOOD TRAIL", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
         if !sh.is_open() { return 2 }
         let _ = sh.font(ui.FACE_USER, bloodtrail.sys.head_font(), 0)
@@ -134,12 +141,13 @@ pub fn main() -> u8 {
         s.startup = starters()
         s.junk = rubbish(0)
         s.junk_on = true
+        s.keep = .Some([])
         s.self_mem = .Some(87 * MB)
         let w = ui.Scene.open<Msg>(1024, 1920.0, 1200.0)
         let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
         let type_ = ui.OutlineText { advance: 8.5 }
         let steps = script()
-        let zero = ms() + 5000
+        let zero = ms() + if still { 0 } else { 5000 }
         let opened = zero
         let next: u64 = 0
         let closing: u64 = 0
@@ -152,15 +160,15 @@ pub fn main() -> u8 {
             let t = now - zero
             if s.fresh { opened = now; s.fresh = false }
             s.age = std.num.min(now - opened, OPENING_MS)
-            s.playing = t > 1700
-            if t / 1000 > beat { beat = t / 1000; s.snap = play(bloodtrail.sys.now(), base, beat, gone); arrange(mut s); settle(mut s, now) }
+            s.playing = t > 1700 && !still
+            if !still && t / 1000 > beat { beat = t / 1000; s.snap = play(bloodtrail.sys.now(), base, beat, gone); arrange(mut s); settle(mut s, now) }
             if s.page == .Junk && junk_at == 0 { junk_at = now }
             if junk_at > 0 && !s.junk_done {
                 let e = ease(now - junk_at, 300, 2200)
                 s.junk = rubbish((e * 1000.0).to_u64())
-                if e >= 1.0 { s.junk_done = true }
+                if e >= 1.0 { s.junk_done = true; settle_roots(mut s) }
             }
-            if next < steps.len() {
+            if still {} else if next < steps.len() {
                 let q = steps[next]
                 let before = if next == 0 { 0 } else { steps[next - 1].at }
                 let len = std.num.min(q.at - before, 750)
@@ -181,6 +189,7 @@ pub fn main() -> u8 {
             match s.wish {
                 .Look => s.dialog.windows = .Some(1)
                 .Weigh => s.job = list_of(s.picked, s.junk)
+                .Mark => s.keep = .Some(turned(s.keep ?? [], s.mark, s.job.phase == .Ready))
                 .Close => { s.dialog.left = s.dialog.targets.len(); turn(mut s, .Waiting); closing = now + 900 }
                 .Switch => { for i in 0..s.startup.len() { if s.startup[i].id() == s.dialog.key { s.startup[i].on = .Some(s.dialog.turn_on) } }; s.dialog = Dialog {} }
                 _ => {}
@@ -193,11 +202,11 @@ pub fn main() -> u8 {
             if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, true) }
             let live = {
                 let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 16)
-                sh.poll_inputs_with(1, mut into, mut w, mut s, type_, draw, ignore)
+                if still { sh.poll_inputs_with(1, mut into, mut w, mut s, type_, draw, on) } else { sh.poll_inputs_with(1, mut into, mut w, mut s, type_, draw, ignore) }
             }
             if !live { open = false }
         }
         sh.close()
         0
-    }
+    } }
 }

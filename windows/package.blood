@@ -1,6 +1,6 @@
 Package {
     name: "bloodtrail"
-    version: "0.1.2"
+    version: "0.1.3"
     windows: Windows { icon: "icon.ico", product: "BLOOD TRAIL", description: "BLOOD TRAIL" }
     entry: "bloodtrail.app.main"
     deps: [

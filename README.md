@@ -23,6 +23,7 @@ The pictures of the app use made-up apps and addresses. The real app shows only 
 |---|---|
 | ![One app and the servers it talks to](docs/app.png) | ![All apps in a table](docs/tasks.png) |
 | ![Junk by kind](docs/junk.png) | ![Apps that start by themselves](docs/startup.png) |
+| ![Searching for an address shows which process holds it](docs/find.png) | ![The question before a startup item is switched off, with its command](docs/startup-ask.png) |
 
 ## What it never does
 
@@ -39,6 +40,8 @@ It changes something only when you click and confirm: closing an app, switching 
 ## Cleaning
 
 ![The list of files that would go, before anything is deleted](docs/clean.png)
+
+![A folder marked "kept": it is never cleaned](docs/keep.png)
 
 | It asks first | Then it says what went |
 |---|---|

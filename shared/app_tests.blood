@@ -570,4 +570,8 @@ test "the startup question names the command and the file, however long" {
         assert told.contains("--last")
     }
     assert words(Dialog { ask: .Switch }).lines[1] == "Runs unknown"
+    // A line ends between words if it can, and nothing is lost.
+    let w = words(Dialog { ask: .Switch, runs: "\"C:\\Program Files\\Game Launcher\\Game Launcher.exe\" --minimized", file: "f" })
+    assert w.lines[0].ends_with("Launcher.exe\" ") && w.lines[1].ends_with(" --minimized")
+    assert break_at("ёжик один", 6) == 9 && break_at("ёжикёжик", 6) == 12 && break_at("a b", 6) == 3
 }

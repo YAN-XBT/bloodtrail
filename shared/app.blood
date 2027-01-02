@@ -1316,6 +1316,15 @@ fn startup_page(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
 /// The words of a dialog. No `yes` means there is nothing to confirm.
 pub struct Words { pub title: str, pub lines: Vec<str>, pub yes: str = "", pub no: str = "CANCEL" }
 
+/// Where a line of at most `max` letters ends: after its last space, if that leaves more than half of it.
+fn break_at(s: str, max: u64) -> u64 {
+    let end = prefix(s, max)
+    if end == s.len() { return end }
+    let i = end
+    while i > end / 2 { if s.is_char_boundary(i) && s[0..i].ends_with(" ") { return i }; i -= 1 }
+    end
+}
+
 /// What a startup entry is, in at most `most` lines for its command.
 fn facts(d: Dialog, most: u64) -> Vec<str> {
     // The file tells two of the same name apart. Without it the detail has to.
@@ -1326,7 +1335,7 @@ fn facts(d: Dialog, most: u64) -> Vec<str> {
         if rest.is_empty() { break }
         // What does not fit loses its middle part, never its end: the end names the program's options.
         if q + 1 == most { out.push("${if q == 0 { "Runs " } else { "     " }}${tail(rest, 55)}"); break }
-        let cut = prefix(rest, 55)
+        let cut = break_at(rest, 55)
         out.push("${if q == 0 { "Runs " } else { "     " }}${rest[0..cut].clone()}")
         rest = rest[cut..rest.len()].clone()
     }
