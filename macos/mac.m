@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <CoreAudio/CoreAudio.h>
 #import <QuartzCore/CAMetalLayer.h>
+#import <Security/Security.h>
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <dlfcn.h>
@@ -242,6 +243,49 @@ uint64_t bt_agent_runs(const uint8_t *p, size_t n, uint8_t *out, size_t cap) {
         if ([one isKindOfClass:NSString.class]) { if (words.count) words[0] = one; else [words addObject:one]; }
         NSString *s = [words componentsJoinedByString:@" "]; if (s.length > 600) s = [s substringToIndex:600];
         return s.length ? put(s, out, cap) : 0;
+    }
+}
+
+// The program file an agent starts, if its file gives the full address.
+uint64_t bt_agent_program(const uint8_t *p, size_t n, uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        char c[PATH_MAX]; if (!cpath(p, n, c)) return 0;
+        NSDictionary *d = [NSDictionary dictionaryWithContentsOfURL:[NSURL fileURLWithPath:@(c)] error:NULL];
+        id args = d[@"ProgramArguments"], one = d[@"Program"];
+        if (!one && [args isKindOfClass:NSArray.class] && [args count]) one = args[0];
+        return [one isKindOfClass:NSString.class] && [one hasPrefix:@"/"] ? put(one, out, cap) : 0;
+    }
+}
+
+static BOOL meets(SecStaticCodeRef code, CFStringRef rule) {
+    SecRequirementRef r = NULL; if (SecRequirementCreateWithString(rule, kSecCSDefaultFlags, &r) != errSecSuccess) return NO;
+    OSStatus rc = SecStaticCodeCheckValidity(code, kSecCSDoNotValidateResources | kSecCSNoNetworkAccess, r); CFRelease(r); return rc == errSecSuccess;
+}
+
+// 1: signed by the name in `out`. 2: not signed. 3: changed after signing. 4: signed, but not by anyone Apple vouches for. 5: signed without a name. 0: unknown.
+// Only the program itself is checked, not the pictures and texts beside it.
+int32_t bt_signer(const uint8_t *p, size_t n, uint8_t *out, size_t cap, uint64_t *len) {
+    @autoreleasepool {
+        char c[PATH_MAX]; struct stat s; struct statfs f; *len = 0;
+        if (!cpath(p, n, c) || stat(c, &s) != 0 || !S_ISREG(s.st_mode) || statfs(c, &f) != 0 || !(f.f_flags & MNT_LOCAL)) return 0;
+        SecStaticCodeRef code = NULL; if (SecStaticCodeCreateWithPath((__bridge CFURLRef)[NSURL fileURLWithPath:@(c)], kSecCSDefaultFlags, &code) != errSecSuccess) return 0;
+        OSStatus rc = SecStaticCodeCheckValidity(code, kSecCSDoNotValidateResources | kSecCSNoNetworkAccess, NULL); int32_t say = 0;
+        if (rc == errSecCSUnsigned) say = 2;
+        else if (rc == errSecCSSignatureFailed) say = 3;
+        else if (rc == errSecSuccess) {
+            CFDictionaryRef raw = NULL;
+            if (SecCodeCopySigningInformation(code, kSecCSSigningInformation, &raw) == errSecSuccess && raw) {
+                NSDictionary *d = CFBridgingRelease(raw); NSArray *certs = d[(__bridge NSString *)kSecCodeInfoCertificates]; NSString *who = nil;
+                if (meets(code, CFSTR("anchor apple"))) who = @"Apple";
+                else if (certs.count == 0) say = 5;
+                else if (!meets(code, CFSTR("anchor apple generic"))) say = 4;
+                else who = CFBridgingRelease(SecCertificateCopySubjectSummary((__bridge SecCertificateRef)certs[0]));
+                // "Developer ID Application: Some Company (ABCDE12345)"
+                NSRange colon = who ? [who rangeOfString:@": "] : NSMakeRange(NSNotFound, 0); if (colon.location != NSNotFound) who = [who substringFromIndex:NSMaxRange(colon)];
+                if (who) { *len = put(who, out, cap); say = *len ? 1 : 5; }
+            }
+        }
+        CFRelease(code); return say;
     }
 }
 

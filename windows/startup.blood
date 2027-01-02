@@ -138,3 +138,36 @@ pub fn package_name(p: str) -> str {
     for i in 0..s.len() { if s.byte(i) == '.' { from = i + 1 } }
     s[from..s.len()].clone()
 }
+
+/// The addresses a command may mean, in the order Windows tries them. `cmd` has its variables filled in.
+pub fn candidates(cmd: str) -> Vec<str> {
+    let c = std.text.trim(cmd)
+    let out: Vec<str> = []
+    if c.starts_with("\"") {
+        let rest = c[1..c.len()].clone()
+        let end = rest.find("\"") catch { NotFound => rest.len() }
+        out.push(rest[0..end].clone())
+        return out
+    }
+    // Without quotes a space may end the address or belong to it.
+    for i in 0..c.len() { if c.byte(i) == ' ' && i > 0 && c.byte(i - 1) != ' ' { out.push(c[0..i].clone()) } }
+    if !c.is_empty() { out.push(move c) }
+    out
+}
+
+/// The program file an entry starts. Empty if that is not certain.
+pub fn program(it: Item) -> str needs { bloodtrail.sys.Sys } {
+    if it.how == .Store || it.from == "Store app" { return "" }
+    if it.runs.is_empty() { return if std.text.lower(it.file).ends_with(".exe") { it.file.clone() } else { "" } }
+    let .Some(cmd) = bloodtrail.sys.expand(it.runs) else { return "" }
+    for c in candidates(cmd) {
+        let places: Vec<str> = if c.len() > 3 && c.byte(1) == ':' { [c.clone()] } else { if c.contains("\\") || c.contains("/") { [] } else { ["${bloodtrail.sys.system_root()}\\system32\\$c", "${bloodtrail.sys.system_root()}\\$c"] } }
+        for p in places { for full in [p.clone(), "$p.exe"] { if bloodtrail.sys.find(full) is .Some(attr) { if attr & 16 == 0 { return full.clone() } } } }
+    }
+    ""
+}
+
+pub fn signed(it: Item) -> bloodtrail.model.Signed needs { bloodtrail.sys.Sys } {
+    let p = program(it)
+    if p.is_empty() { bloodtrail.model.Signed {} } else { bloodtrail.sys.signer(p) }
+}

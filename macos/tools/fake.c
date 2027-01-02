@@ -25,6 +25,7 @@ u bt_dir_open(const b *p, size_t n) { at = 0; return bt_exists(p, n); } void bt_
 u bt_dir_next(u d, b *o, size_t c, u *s, uint32_t *k, u *w, u *i, u *m, u *g) { (void)d; if (at++ > 2) return 0; *s = 4096; *k = 0; *w = 0; *i = 7; *m = 0; *g = 0; return put("file", o, c); }
 u bt_agent(const b *p, size_t n, b *o, size_t c, uint32_t *f) { (void)p; (void)n; (void)o; (void)c; *f = 0; return 0; }
 u bt_agent_runs(const b *p, size_t n, b *o, size_t c) { (void)p; (void)n; (void)o; (void)c; return 0; }
+u bt_agent_program(const b *p, size_t n, b *o, size_t c) { (void)p; (void)n; (void)o; (void)c; return 0; } int32_t bt_signer(const b *p, size_t n, b *o, size_t c, u *l) { (void)p; (void)n; *l = put("Some Company (ABCDE12345)", o, c); return 1; }
 int64_t bt_disabled(b *o, size_t c) { (void)o; (void)c; return 0; } int32_t bt_switch(const b *l, size_t n, int32_t v) { (void)l; (void)n; (void)v; return 0; }
 int32_t bt_seen(void) { return 1; }
 u bt_real(const b *p, size_t n, b *o, size_t c) { (void)p; (void)n; (void)o; (void)c; return 0; }

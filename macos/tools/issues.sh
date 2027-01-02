@@ -22,6 +22,18 @@ for p in "$C/Google/Chrome/Guest Profile/Cache" "$C/zen/Profiles/x.default/cache
 ok "a folder that is a link is left out" "$(kb "$C/Yarn")" ""
 runs() { awk -F'\t' -v n="$1" '$1=="start"&&$2==n{sub(/^\/private/,"",$7);print $6"|"$7}' "$H/out"; }
 ok "what an agent runs" "$(runs login)" "/usr/bin/true|${A#/private}/test.bt.login.plist"; ok "its program before its name" "$(runs named)" "/usr/bin/true --ю|${A#/private}/test.bt.named.plist"; ok "nothing said, nothing claimed" "$(runs bare)" "|${A#/private}/test.bt.bare.plist"
+# Signatures: of macOS, of a company, without a name, none, and broken. Checked on copies.
+signed() { awk -F'\t' -v n="$1" '$1=="start"&&$2==n{print $8}' "$H/sig"; }
+prog() { printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>test.bt.%s</string><key>RunAtLoad</key><true/><key>ProgramArguments</key><array><string>%s</string><string>-x</string></array></dict></plist>' "$1" "$2" > "$A/test.bt.$1.plist"; }
+printf 'int main(void) { return 0; }\n' > "$H/p.c"; cc -o "$H/plain" "$H/p.c"; codesign --force --sign - "$H/plain" 2>/dev/null; cp "$H/plain" "$H/bare"; codesign --remove-signature "$H/bare"
+# One letter inside the signed part, in the name of a library it loads.
+LC_ALL=C sed 's/libSystem\.B/libSystem.X/' "$H/plain" > "$H/broken"; chmod +x "$H/broken"; codesign --verify "$H/broken" 2>&1 | head -1
+prog plain "$H/plain"; prog nosig "$H/bare"; prog broken "$H/broken"; prog gone "$H/no such program"; prog short "true"
+G="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; [ -f "$G" ] && prog company "$G"
+CFFIXED_USER_HOME="$H" "$B" --tsv > "$H/sig"
+ok "signed by Apple" "$(signed login)" "true is signed by Apple"; ok "signed without a name" "$(signed plain)" "plain is signed without a name"; ok "not signed" "$(signed nosig)" "bare is not signed"; ok "changed after signing" "$(signed broken)" "broken was changed after it was signed"
+ok "a program that is not there" "$(signed gone)" "Who signed it: unknown"; ok "no full address" "$(signed short)" "Who signed it: unknown"
+[ -f "$G" ] && ok "signed by a company" "$(signed company)" "Google Chrome is signed by $(codesign -dvv "$G" 2>&1 | sed -n 's/^Authority=Developer ID Application: //p' | head -1)"
 ok "agent at sign in" "$(when login)" "on,"; ok "agent every minute" "$(when every)" "on,scheduled"; ok "agent every day" "$(when daily)" "on,scheduled"
 ok "agent watching a folder" "$(when watch)" "on,watching"; ok "agent waiting for a path" "$(when path)" "on,watching"; ok "agent that waits to be asked" "$(when asked)" ""
 ok "agent for the desktop" "$(when desk)" "on,"; ok "agent for the desktop too" "$(when both)" "on,"; ok "agent for the login screen only" "$(when door)" ""; ok "agent for no desktop" "$(when back)" ""

@@ -165,3 +165,6 @@ pub fn set(id: str, on: bool) -> bool needs { bloodtrail.sys.Sys } {
     }
     false
 }
+
+/// Programs on Linux carry no signature of their own: what installs them checks where they come from.
+pub fn signed(_it: Item) -> bloodtrail.model.Signed { bloodtrail.model.Signed { seal: .Never } }

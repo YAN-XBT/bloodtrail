@@ -51,6 +51,8 @@ $own=Start-Process "$X\bin\brave.exe" '-n 60 127.0.0.1' -PassThru -WindowStyle H
 $play="$X\steamapps\common\Made up"; [void][IO.Directory]::CreateDirectory($play); Copy-Item "$env:SystemRoot\System32\PING.EXE" "$play\game.exe"; $gamer=Start-Process "$play\game.exe" '-n 60 127.0.0.1' -PassThru -WindowStyle Hidden
 $held2=[IO.File]::Open("$D\Code Cache\js\held",'Open','Read','ReadWrite,Delete')
 $held=[IO.File]::Open("$T\open\held.txt",'Open','Read','ReadWrite,Delete')
+# A Discord that runs on this PC keeps the caches of its other editions as well.
+if(Get-Process Discord -ErrorAction SilentlyContinue){ 'note  Discord is open here, so its made-up caches must all stay'; $stay+=@($go | ? { $_ -like "$D\*" }); $go=@($go | ? { $_ -notlike "$D\*" }) }
 $bad=0; function Ok($what,$yes){ if($yes){"  ok   $what"}else{"  BAD  $what";$script:bad++} }
 function Run($temp,$arg){ $i=New-Object Diagnostics.ProcessStartInfo $Exe,"`"$arg`""; $i.UseShellExecute=$false; $i.RedirectStandardOutput=$true; $i.StandardOutputEncoding=[Text.Encoding]::UTF8
   $i.EnvironmentVariables['TEMP']=$temp; $i.EnvironmentVariables['TMP']=$temp; $i.EnvironmentVariables['LOCALAPPDATA']=$L; $i.EnvironmentVariables['APPDATA']="$H\AppData\Roaming"; $i.EnvironmentVariables['USERPROFILE']=$H; [Diagnostics.Process]::Start($i) }

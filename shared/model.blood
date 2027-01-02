@@ -195,3 +195,31 @@ pub fn ago(t: u64, now: u64) -> str {
     if s < 86400 { return "${s / 3600} h ago" }
     "${s / 86400} d ago"
 }
+
+/// What the system says about the signature of a program file.
+/// `Broken`: changed after it was signed. `Doubted`: signed, but the system does not vouch for the signer.
+/// `Nameless`: signed without saying by whom. `Never`: programs are not signed on this system.
+@derive(Copy, Eq) pub enum Seal { Unknown, Named, Unsigned, Broken, Doubted, Nameless, Never }
+
+/// `file` is what was looked at: the program a command starts, not what that program may open in turn.
+pub struct Signed { pub seal: Seal = .Unknown, pub by: str = "", pub file: str = "" }
+
+/// The file's own name, as written. Windows takes both kinds of slash.
+pub fn last_part(path: str) -> str {
+    let from: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' || (path.byte(i) == '\\' && bloodtrail.sys.SLASH != "/") { from = i + 1 } }
+    path[from..path.len()].clone()
+}
+
+pub fn signed_text(s: Signed) -> str {
+    let name = last_part(s.file)
+    match s.seal {
+        .Named => "$name is signed by ${s.by}"
+        .Unsigned => "$name is not signed"
+        .Broken => "$name was changed after it was signed"
+        .Doubted => "$name is signed by someone ${bloodtrail.sys.SYSTEM} does not trust"
+        .Nameless => "$name is signed without a name"
+        .Never => "${bloodtrail.sys.SYSTEM} programs carry no signature to check"
+        .Unknown => "Who signed it: unknown"
+    }
+}

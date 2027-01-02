@@ -15,7 +15,9 @@ Package {
             "ExpandEnvironmentStringsW", "GetFileVersionInfoSizeW", "GetFileVersionInfoW", "VerQueryValueW", "GetCurrentProcessId",
             "FindWindowExW", "GetWindowThreadProcessId", "IsIconic", "IsWindowVisible", "GetWindow", "PostMessageW", "GetProcessTimes",
             "TerminateProcess", "SetEnvironmentVariableW", "RegCreateKeyExW", "RegSetValueExW",
+            "RtlCopyMemory", "GetDriveTypeW", "WinVerifyTrust", "WTHelperProvDataFromStateData", "WTHelperGetProvSignerFromChain", "WTHelperGetProvCertFromChain", "CertGetNameStringW",
+            "CryptCATAdminAcquireContext2", "CryptCATAdminReleaseContext", "CryptCATAdminCalcHashFromFileHandle2", "CryptCATAdminEnumCatalogFromHash", "CryptCATCatalogInfoFromContext", "CryptCATAdminReleaseCatalogContext",
         ]
-        windows: Link { libs: ["kernel32", "ntdll", "iphlpapi", "advapi32", "shell32", "version", "user32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        windows: Link { libs: ["kernel32", "ntdll", "iphlpapi", "advapi32", "shell32", "version", "user32", "wintrust", "crypt32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
 }

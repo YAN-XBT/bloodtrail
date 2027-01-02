@@ -75,9 +75,9 @@ fn list_of(kind: str, junk: Vec<bloodtrail.junk.Item>) -> bloodtrail.clean.Job {
     for it in junk { if it.kind == kind { many += it.files; j.bytes += it.bytes ?? 0 } }
     for i in 0..many {
         let size = 268 * MB * 24 / (24 + i) + wave(i, 3, 2) * MB
-        j.files.push(bloodtrail.clean.File { spot: 0, path: "${(7310 + i * 4177) % 9000 + 1000}a9${(311 + i * 97) % 900 + 100}bd241.nvph", size, id: i + 1 })
-        if i < 500 { j.shown.push(i) }
+        j.files.push(bloodtrail.clean.File { spot: 0, path: "${["GLCache", "DXCache", "Shaders", "Old", "Temp"][i % 5]}\\${(7310 + i * 4177) % 9000 + 1000}a9${(311 + i * 97) % 900 + 100}bd241.nvph", size, id: i + 1 })
     }
+    bloodtrail.clean.biggest(mut j)
     j
 }
 
@@ -188,6 +188,7 @@ pub fn main() -> u8 {
             // What the real program would ask the system for.
             match s.wish {
                 .Look => s.dialog.windows = .Some(1)
+                .Sign => s.dialog.signed = .Some(bloodtrail.model.Signed { seal: .Named, by: "${s.dialog.name} Inc.", file: "C:\\${s.dialog.name}.exe" })
                 .Weigh => s.job = list_of(s.picked, s.junk)
                 .Mark => s.keep = .Some(turned(s.keep ?? [], s.mark, s.job.phase == .Ready))
                 .Close => { s.dialog.left = s.dialog.targets.len(); turn(mut s, .Waiting); closing = now + 900 }

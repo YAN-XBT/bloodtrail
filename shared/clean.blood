@@ -27,6 +27,9 @@ pub struct Spot {
 /// `path` is under the folder of its spot. `id` is the number the disk gives the file, and `stamp` changes when the file does.
 pub struct File { pub spot: u64, pub path: str, pub size: u64, pub id: u64, pub stamp: u64 = 0 }
 
+/// Everything on the list that lies in one folder directly under that of its spot. `top` is empty for files in no such folder.
+pub struct Group { pub spot: u64, pub top: str, pub files: u64 = 0, pub bytes: u64 = 0 }
+
 pub struct Job {
     pub phase: Phase = .Idle
     pub kind: str = ""
@@ -37,6 +40,8 @@ pub struct Job {
     pub bytes: u64 = 0
     /// The files, biggest first, as indexes. Only the first few hundred.
     pub shown: Vec<u64> = []
+    /// The whole list by folder, biggest first. Together they are exactly `files` and `bytes`.
+    pub groups: Vec<Group> = []
     pub notes: Vec<str> = []
     /// Things in the temp folder left alone: changed lately, in use, or not plain files.
     pub kept: u64 = 0
@@ -237,13 +242,48 @@ fn finish(mut j: Job) {
     j.phase = .Ready
 }
 
-fn biggest(mut j: Job) {
+/// Puts both views of the finished list in order.
+pub fn biggest(mut j: Job) {
     let keys: Vec<(u64, u64)> = []
     for i in 0..j.files.len() { keys.push((j.files[i].size, i)) }
     keys.sort_by { a, b => b.0.cmp(a.0) }
     j.shown = []
     for i in 0..std.num.min(keys.len(), 500) { j.shown.push(keys[i].1) }
+    group(mut j)
 }
+
+/// The folder a file is counted under. Empty if it lies in none.
+fn top_of(path: str) -> str { if path.contains(bloodtrail.sys.SLASH) { first(path) } else { "" } }
+
+fn group(mut j: Job) {
+    let found: Vec<Group> = []
+    let at: Map<str, u64> = Map.new()
+    let seen: Set<u64> = Set.new()
+    let now: u64 = 0
+    for f in j.files {
+        let top = top_of(f.path)
+        // Files of one folder mostly stand together.
+        if found.is_empty() || found[now].spot != f.spot || found[now].top != top {
+            let key = "${f.spot}|$top"
+            if at.lookup(key) is .Some(k) { now = k } else {
+                now = found.len()
+                at.insert(move key, now)
+                found.push(Group { spot: f.spot, top: move top })
+            }
+        }
+        found[now].files += 1
+        // A file with two names takes its room only once, as in `bytes`.
+        if seen.insert(f.id) || f.id == 0 { found[now].bytes += f.size }
+    }
+    let keys: Vec<(u64, u64)> = []
+    for i in 0..found.len() { keys.push((found[i].bytes, i)) }
+    keys.sort_by { a, b => b.0.cmp(a.0) }
+    j.groups = []
+    for k in keys { j.groups.push(Group { spot: found[k.1].spot, top: found[k.1].top.clone(), files: found[k.1].files, bytes: found[k.1].bytes }) }
+}
+
+/// The address of one group. Files in no folder have only that of their spot.
+pub fn place(j: Job, g: Group) -> str { under(j.spots[g.spot].root, g.top) }
 
 /// Takes one file off the finished list and gives the address to keep: the file itself, or the whole thing in the temp folder it belongs to.
 pub fn spare(mut j: Job, file: u64) -> Option<str> {
@@ -251,18 +291,32 @@ pub fn spare(mut j: Job, file: u64) -> Option<str> {
     let spot = j.files[file].spot
     let old = j.spots[spot].way == .Old
     let what = if old { first(j.files[file].path) } else { j.files[file].path.clone() }
+    .Some(take_off(mut j, spot, what, old))
+}
+
+/// Takes one folder off the finished list, with all that is in it, and gives its address to keep.
+/// Files in no folder cannot go together: keeping the place they lie in would keep everything else there too.
+pub fn spare_group(mut j: Job, at: u64) -> Option<str> {
+    if j.phase != .Ready || at >= j.groups.len() || j.groups[at].top.is_empty() { return .None }
+    let spot = j.groups[at].spot
+    let top = j.groups[at].top.clone()
+    .Some(take_off(mut j, spot, top, true))
+}
+
+/// `all`: everything whose address begins with `what`, not one file.
+fn take_off(mut j: Job, spot: u64, what: str, all: bool) -> str {
     let files: Vec<File> = []
     let ids: Set<u64> = Set.new()
     j.bytes = 0
     for f in j.files {
-        if f.spot == spot && (if old { first(f.path) == what } else { f.path == what }) { continue }
+        if f.spot == spot && (if all { first(f.path) == what } else { f.path == what }) { continue }
         if ids.insert(f.id) || f.id == 0 { j.bytes += f.size }
         files.push(File { spot: f.spot, path: f.path.clone(), size: f.size, id: f.id, stamp: f.stamp })
     }
     let dirs: Vec<(u64, str)> = []
     j.folders = Set.new()
     for d in j.dirs {
-        if d.0 == spot && old && first(d.1) == what { continue }
+        if d.0 == spot && all && first(d.1) == what { continue }
         let _ = j.folders.insert("${d.0}|${d.1}")
         dirs.push((d.0, d.1.clone()))
     }
@@ -273,7 +327,7 @@ pub fn spare(mut j: Job, file: u64) -> Option<str> {
     let full = under(j.spots[spot].root, what)
     let _ = j.marks.insert(bloodtrail.keep.key(full))
     biggest(mut j)
-    .Some(full)
+    full
 }
 
 pub fn full(j: Job, f: File) -> str { under(j.spots[f.spot].root, f.path) }
@@ -421,6 +475,26 @@ test "keeping one file takes it off the list, and an old temp thing as a whole" 
     assert j.files.len() == 2 && j.bytes == 22 && j.dirs.is_empty() && j.asked == 2
     assert j.files[j.shown[0]].path == "older"
     assert spare(mut j, 9) == .None
+}
+
+test "the folders add up to the whole list, and a kept one leaves it" {
+    let s = bloodtrail.sys.SLASH
+    let j = listed()
+    for i in 0..700u64 { j.files.push(File { spot: 0, path: "many${s}deep${s}f$i", size: 1, id: 100 + i }) }
+    // One file with two names, in two folders.
+    for d in ["many", "twin"] { j.files.push(File { spot: 0, path: "$d${s}same", size: 1000, id: 99 }) }
+    j.bytes = 53 + 700 + 1000
+    biggest(mut j)
+    let files: u64 = 0
+    let bytes: u64 = 0
+    for g in j.groups { files += g.files; bytes += g.bytes }
+    assert j.shown.len() == 500 && files == j.files.len() && bytes == j.bytes
+    assert j.groups.len() == 5 && j.groups[0].top == "many" && j.groups[0].files == 701 && place(j, j.groups[0]) == "${s}c${s}many"
+    assert spare_group(mut j, 0) == .Some("${s}c${s}many")
+    assert j.files.len() == 6 && j.asked == 1 && j.bytes == 1053 && bloodtrail.keep.covers(j.marks, "${s}c${s}many${s}deep${s}f1")
+    // Loose files have no folder to keep.
+    for i in 0..j.groups.len() { if j.groups[i].top.is_empty() { assert spare_group(mut j, i) == .None && place(j, j.groups[i]) == j.spots[j.groups[i].spot].root } }
+    assert j.files.len() == 6
 }
 
 test "a marked file stays while the rest of its cache goes, a marked temp thing stays whole" {

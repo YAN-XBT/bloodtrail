@@ -7,7 +7,7 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["bt_*"]
-        macos: Link { c_sources: ["mac.m"], c_flags: ["-fobjc-arc", "-O2", "-Wall", "-Wextra"], frameworks: ["AppKit", "CoreAudio", "QuartzCore"] }
+        macos: Link { c_sources: ["mac.m"], c_flags: ["-fobjc-arc", "-O2", "-Wall", "-Wextra"], frameworks: ["AppKit", "CoreAudio", "QuartzCore", "Security"] }
         // Made-up answers, only to run the tests on a PC.
         windows: Link { c_sources: ["fake.c"] }
     }

@@ -342,13 +342,15 @@ test "startup asks before switching and leaves all-user entries alone" {
     s.page = .Startup
     s.startup = [bloodtrail.startup.Item { name: "mine", from: "", on: .Some(true), how: .Switch }, bloodtrail.startup.Item { name: "all", from: "", on: .Some(true) }]
     update(mut s, .Click(.Item(0)))
-    assert s.dialog.ask == .Switch && !s.dialog.turn_on && s.wish == .Nothing
+    assert s.dialog.ask == .Switch && !s.dialog.turn_on && s.wish == .Sign && s.dialog.signed.is_none()
+    s.wish = .Nothing
     opened(mut s)
     update(mut s, .Click(.Yes))
     assert s.wish == .Switch
     s.wish = .Nothing
     update(mut s, .Click(.No))
     update(mut s, .Click(.Item(1)))
+    s.wish = .Nothing
     opened(mut s)
     update(mut s, .Click(.Yes))
     assert s.dialog.ask == .Fixed && s.wish == .Nothing && hit(s, 490.0, 500.0) == .Nothing
@@ -545,8 +547,33 @@ test "a click on a folder marks it, a second one takes the mark away" {
     assert hit(s, 1000.0, 420.0) == .Nothing && kind_lines(s).len() == 1
 }
 
+test "the finished list shows folders first, all of them, and one click keeps one" {
+    let s = with_cache()
+    let b = bloodtrail.sys.SLASH
+    s.job.phase = .Ready
+    s.job.spots.push(bloodtrail.clean.Spot { label: "x", root: "r", way: .Whole, owners: [] })
+    for i in 0..600u64 { s.job.files.push(bloodtrail.clean.File { spot: 0, path: "d$i${b}f", size: 10, id: i + 1 }); s.job.groups.push(bloodtrail.clean.Group { spot: 0, top: "d$i", files: 1, bytes: 10 }) }
+    s.job.files.push(bloodtrail.clean.File { spot: 0, path: "loose", size: 1, id: 9999 })
+    s.job.groups.push(bloodtrail.clean.Group { spot: 0, top: "", files: 1, bytes: 1 })
+    s.job.bytes = 6001
+    let w = ui.Scene.open<Msg>(1024, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    // The very last one can be reached, and loose files are shown but not kept as a folder.
+    for _i in 0..601u64 { update(mut s, .Scroll(3)) }
+    assert first_row(s) == 601 - FIT && hit(s, 800.0, 105.0 + (FIT - 1).to_f32() * 21.0) == .Nothing
+    assert hit(s, 800.0, 105.0 + (FIT - 2).to_f32() * 21.0) == .Line(599)
+    update(mut s, .Click(.Line(599)))
+    assert s.wish == .Mark && s.mark == "r${b}d599" && s.job.files.len() == 600 && s.job.groups.len() == 600 && s.job.bytes == 5991
+    assert hit(s, 740.0, 75.0) == .Files(true) && hit(s, 670.0, 75.0) == .Files(false)
+    update(mut s, .Click(.Files(true)))
+    assert s.by_file && first_row(s) == 0 && s.job.phase == .Ready && scroll_max(s) == 500 - FIT
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+}
+
 test "a click on the finished list keeps that file and nothing is deleted by it" {
     let s = with_cache()
+    s.by_file = true
     s.job.phase = .Ready
     s.job.spots.push(bloodtrail.clean.Spot { label: "x", root: "r", way: .Whole, owners: [] })
     for i in 0..3u64 { s.job.files.push(bloodtrail.clean.File { spot: 0, path: "f$i", size: 10 + i, id: i + 1 }); s.job.shown.push(2 - i) }
@@ -559,17 +586,22 @@ test "a click on the finished list keeps that file and nothing is deleted by it"
 test "the startup question names the command and the file, however long" {
     let long = "\"C:\\Program Files\\Some Company\\Some Product\\Application\\updater-service-host.exe\" --type=background --channel=stable --silent --last"
     for a in [Ask.Switch, Ask.Fixed] {
-        let d = Dialog { ask: a, name: "x", detail: "Set in: your registry", runs: long.clone(), file: long.clone() }
+        let d = Dialog { ask: a, name: "x", detail: "Set in: your registry", runs: long.clone(), file: long.clone(), signed: .Some(bloodtrail.model.Signed { seal: .Named, by: "A Company With A Very Long Name Incorporated", file: long.clone() }) }
         let w = words(d)
         assert w.lines[0].starts_with("Runs \"C:") || a == .Fixed
         let height: f32 = 356.0
-        for l in w.lines { assert letters(l) <= 60; height += if l.is_empty() { 10.0 } else { 23.0 } }
-        assert height - 23.0 <= 470.0
+        for l in w.lines { assert letters(l) <= 60; height += if l.is_empty() { 10.0 } else { 20.5 } }
+        assert height - 20.5 <= 470.0
         let told = ""
         for l in w.lines { told.push(l) }
         assert told.contains("--last")
     }
     assert words(Dialog { ask: .Switch }).lines[1] == "Runs unknown"
+    for q in [bloodtrail.model.Seal.Unknown, bloodtrail.model.Seal.Named, bloodtrail.model.Seal.Unsigned, bloodtrail.model.Seal.Broken, bloodtrail.model.Seal.Doubted, bloodtrail.model.Seal.Nameless, bloodtrail.model.Seal.Never] {
+        let l = sign_line(Dialog { signed: .Some(bloodtrail.model.Signed { seal: q, by: "Some Company", file: "${bloodtrail.sys.SLASH}a${bloodtrail.sys.SLASH}a-very-long-program-name.exe" }) })
+        assert letters(l) <= 60 && (q != .Named || l.ends_with("signed by Some Company")) && (q != .Unsigned || l.ends_with("is not signed")) && (q != .Broken || l.ends_with("after it was signed")) && (q != .Doubted || l.ends_with("does not trust"))
+    }
+    assert sign_line(Dialog {}) == "Looking who signed it."
     // A line ends between words if it can, and nothing is lost.
     let w = words(Dialog { ask: .Switch, runs: "\"C:\\Program Files\\Game Launcher\\Game Launcher.exe\" --minimized", file: "f" })
     assert w.lines[0].ends_with("Launcher.exe\" ") && w.lines[1].ends_with(" --minimized")

@@ -28,6 +28,8 @@ pub extern service Sys {
     fn dir_close(d: u64) = "bt_dir_close"
     fn agent(p: [u8], mut out: [u8], mut flags: u32) -> u64 = "bt_agent"
     fn agent_runs(p: [u8], mut out: [u8]) -> u64 = "bt_agent_runs"
+    fn agent_program(p: [u8], mut out: [u8]) -> u64 = "bt_agent_program"
+    fn signer(p: [u8], mut out: [u8], mut n: u64) -> i32 = "bt_signer"
     fn disabled(mut out: [u8]) -> i64 = "bt_disabled"
     fn switch(label: [u8], on: i32) -> i32 = "bt_switch"
     fn seen() -> i32 = "bt_seen"
@@ -290,6 +292,21 @@ pub fn agent_runs(path: str) -> str needs { Sys } {
     let b = Vec.filled<u8>(4096, 0)
     let n = Sys.agent_runs(path, mut b)
     text(b, n)
+}
+
+/// The program file one launch agent starts. Empty if its file gives no full address.
+pub fn agent_program(path: str) -> str needs { Sys } {
+    let b = Vec.filled<u8>(4096, 0)
+    let n = Sys.agent_program(path, mut b)
+    text(b, n)
+}
+
+/// Who signed a program file, as macOS itself judges it. The file is only read, and macOS is told not to use the network.
+pub fn signer(path: str) -> bloodtrail.model.Signed needs { Sys } {
+    let b = Vec.filled<u8>(1024, 0)
+    let n: u64 = 0
+    let seal: bloodtrail.model.Seal = match Sys.signer(path, mut b, mut n) { 1 => .Named, 2 => .Unsigned, 3 => .Broken, 4 => .Doubted, 5 => .Nameless, _ => .Unknown }
+    bloodtrail.model.Signed { seal, by: text(b, n), file: path.clone() }
 }
 
 pub fn disabled_text() -> Option<str> needs { Sys } {

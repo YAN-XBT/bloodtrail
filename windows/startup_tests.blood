@@ -18,3 +18,30 @@ test "a Run entry shows its command, and only if it is text" {
     let d: Vec<u8> = [97, 0, 32, 0, 98, 0, 0, 0]
     assert command(1, d) == "a b" && command(2, d) == "a b" && command(3, d).is_empty() && command(1, []).is_empty()
 }
+
+test "the program of a command, with and without quotes" {
+    let q = candidates("\"C:\\A b\\c.exe\" --x \"y\"")
+    assert q.len() == 1 && q[0] == "C:\\A b\\c.exe"
+    let p = candidates(" C:\\A b\\c.exe  --x ")
+    assert p.len() == 3 && p[0] == "C:\\A" && p[1] == "C:\\A b\\c.exe" && p[2] == "C:\\A b\\c.exe  --x"
+    assert candidates("").is_empty() && candidates("a.exe")[0] == "a.exe"
+}
+
+test "a signature is read from the file or from the lists of Windows" {
+    provide { std.sys.Host } { provide { bloodtrail.sys.Sys } {
+        let win = bloodtrail.sys.system_root()
+        let a = bloodtrail.sys.signer("$win\\explorer.exe")
+        let b = bloodtrail.sys.signer("$win\\system32\\cmd.exe")
+        assert a.seal == .Named && a.by.contains("Microsoft") && b.seal == .Named && b.by.contains("Microsoft")
+        // This test itself is not signed. Then a file that is not there, and an address on another computer.
+        let me = bloodtrail.sys.process_path(bloodtrail.sys.Sys.own_pid()) ?? ""
+        assert bloodtrail.sys.signer(me).seal == .Unsigned || bloodtrail.sys.signer(me).seal == .Named
+        assert bloodtrail.sys.signer("$win\\no such file.exe").seal == .Unknown && bloodtrail.sys.signer("\\\\server\\share\\a.exe").seal == .Unknown
+        let it = Item { name: "x", from: "your registry", on: .None, runs: "%windir%\\system32\\cmd.exe /c x" }
+        assert signed(it).seal == .Named && std.text.lower(program(it)).ends_with("\\system32\\cmd.exe")
+        it.runs = "cmd /c x"
+        assert std.text.lower(program(it)).ends_with("\\system32\\cmd.exe")
+        it.runs = "%no such variable%\\a.exe"
+        assert signed(it).seal == .Unknown
+    } }
+}

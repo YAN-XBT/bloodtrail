@@ -81,3 +81,8 @@ pub fn set(id: str, on: bool) -> bool needs { bloodtrail.sys.Sys } {
     for it in items() { if it.id() == id { return bloodtrail.sys.switch_agent(it.value, on) } }
     false
 }
+
+pub fn signed(it: Item) -> bloodtrail.model.Signed needs { bloodtrail.sys.Sys } {
+    let p = bloodtrail.sys.agent_program(it.place)
+    if p.is_empty() { bloodtrail.model.Signed {} } else { bloodtrail.sys.signer(p) }
+}
