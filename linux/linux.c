@@ -163,7 +163,9 @@ static int camera(void) {
 int64_t bt_tcp(uint8_t *out, size_t cap) {
     Sock *s = NULL; size_t n = 0, room = 0;
     int ok = table("/proc/net/tcp", 1, &s, &n, &room) & table("/proc/net/tcp6", 0, &s, &n, &room);
-    if (!ok) { free(s); return -1; }
+    // The camera reading comes from the file descriptors, not the TCP tables.
+    // Even when a table cannot be read, discard partial TCP data and refresh the cameras.
+    if (!ok) { free(s); s = NULL; n = 0; }
     cams_n = 0; int look = camera();
     if (n || look) {
         if (n) qsort(s, n, sizeof *s, by_inode);
@@ -186,7 +188,7 @@ int64_t bt_tcp(uint8_t *out, size_t cap) {
         if (d) closedir(d);
     }
     for (size_t i = 0; i < n && (i + 1) * 24 <= cap; i++) { memcpy(out + i * 24, &s[i].pid, 4); memcpy(out + i * 24 + 4, s[i].rec, 20); }
-    free(s); return (int64_t)n;
+    free(s); return ok ? (int64_t)n : -1;
 }
 
 // ---- folders and files

@@ -5,7 +5,7 @@ set -eo pipefail; cd "$(dirname "$0")/.."; S=out/linux; mkdir -p "$S"; rm -f "${
 cp shared/*.h shared/*.blood linux/*.blood linux/tools/try.blood tools/try_clean.blood linux/package.lock linux/linux.c "$S/"; cd "$S"
 blood pkg fetch
 blood check
-if [ "$1" = test ]; then blood test; fi
+if [ "$1" = test ]; then bash ../../linux/tools/test-camera-snapshot.sh; blood test; fi
 [ "$1" = release ] || exit 0
 D=dist/BloodTrail; mkdir -p "$D"
 blood build bloodtrail.app.main --release -o "$D/BloodTrail"
