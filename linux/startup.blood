@@ -14,6 +14,10 @@ pub struct Item {
     pub place: str = ""
     /// The file's name.
     pub value: str = ""
+    /// The command it runs, as it is written there. Empty if that is unknown.
+    pub runs: str = ""
+    /// Where the entry itself is kept.
+    pub file: str = ""
 }
 
 const AUTO: str = "autostart"
@@ -25,12 +29,15 @@ pub fn Item.id(it: bloodtrail.startup.Item) -> str { "${it.from}|${it.value}" }
 pub fn Item.detail(it: bloodtrail.startup.Item) -> str { it.value.clone() }
 
 /// One value from the main part of an autostart file. The last one counts.
-pub fn value(body: str, key: str) -> Option<str> {
+pub fn value(body: str, key: str) -> Option<str> { in_part(body, "[Desktop Entry]", key) }
+
+/// One value from one part of such a file.
+pub fn in_part(body: str, part: str, key: str) -> Option<str> {
     let out: Option<str> = .None
     let main = false
     for l in body.split("\n") {
         let t = std.text.trim(l)
-        if t.starts_with("[") { main = t == "[Desktop Entry]"; continue }
+        if t.starts_with("[") { main = t == part; continue }
         if !main { continue }
         let at = t.find("=") catch { NotFound => { continue } }
         if std.text.trim(t[0..at].clone()) == key { out = .Some(std.text.trim(t[at + 1..t.len()].clone())) }
@@ -87,7 +94,7 @@ fn desktop_files(mut out: Vec<Item>, mut seen: Set<str>, dir: str, mine: bool) n
         let try_exec = value(body, "TryExec") ?? ""
         if !try_exec.is_empty() && !bloodtrail.sys.try_exec_present(try_exec) { continue }
         let name = value(body, "Name") ?? e.name[0..e.name.len() - 8].clone()
-        out.push(Item { name: move name, from: AUTO.clone(), on: .Some(is_on(body)), how: if mine && e.link { .Fixed } else { .Switch }, place: move place, value: e.name.clone() })
+        out.push(Item { name: move name, from: AUTO.clone(), on: .Some(is_on(body)), how: if mine && e.link { .Fixed } else { .Switch }, runs: value(body, "Exec") ?? "", file: place.clone(), place: move place, value: e.name.clone() })
     }
 }
 
@@ -118,15 +125,16 @@ fn units(mut out: Vec<Item>) needs { bloodtrail.sys.Sys } {
             let _ = seen.insert(e.name.clone())
             let place = "$dir/${e.name}"
             let on = mine.contains(e.name) || all.contains(e.name)
+            let body = bloodtrail.sys.read_text(place) ?? ""
             if !on {
                 // Without this part nothing can switch it on: another service or timer calls it.
-                let .Some(body) = bloodtrail.sys.read_text(place) else { continue }
                 if !body.contains("[Install]") { continue }
             }
             let short = e.name[0..e.name.len() - if timer { 6 } else { 8 }].clone()
             // systemctl would remove a linked file altogether, so that one is left alone.
             let how: How = if e.link || all.contains(e.name) { .Fixed } else { .Switch }
-            out.push(Item { name: move short, from: UNIT.clone(), on: .Some(on), when: if timer { "scheduled" } else { "" }, how, place: move place, value: e.name.clone() })
+            let runs = if timer { in_part(body, "[Timer]", "Unit") ?? "$short.service" } else { in_part(body, "[Service]", "ExecStart") ?? "" }
+            out.push(Item { name: move short, from: UNIT.clone(), on: .Some(on), when: if timer { "scheduled" } else { "" }, how, runs: move runs, file: place.clone(), place: move place, value: e.name.clone() })
         }
     }
 }

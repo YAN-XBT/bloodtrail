@@ -1,0 +1,74 @@
+/// What the person marked as "never clean this": full addresses of files and folders, one per line, in one small file.
+/// The file is made on the first mark. If it is there but cannot be read, nothing may be cleaned.
+namespace bloodtrail.keep
+
+const TOP: str = "# BLOOD TRAIL never cleans these. One address per line."
+
+/// Addresses that differ only in the size of letters count as the same: that keeps more, never less.
+pub fn key(path: str) -> str { std.text.lower(path) }
+
+fn packed(path: str) -> str { path.replace("%", "%25").replace("\n", "%0A").replace("\r", "%0D") }
+fn unpacked(line: str) -> str { line.replace("%0D", "\r").replace("%0A", "\n").replace("%25", "%") }
+
+pub fn write_list(paths: Vec<str>) -> str {
+    let out = "$TOP\n"
+    for p in paths { out.push(packed(p)); out.push("\n") }
+    out
+}
+
+pub fn read_list(body: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in body.replace("\r", "").split("\n") { if !l.is_empty() && !l.starts_with("#") { out.push(unpacked(l)) } }
+    out
+}
+
+pub fn keys(paths: Vec<str>) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for p in paths { let _ = out.insert(key(p)) }
+    out
+}
+
+/// Whether this address, or a folder it lies in, is marked.
+pub fn covers(marks: Set<str>, path: str) -> bool {
+    if marks.is_empty() { return false }
+    let low = key(path)
+    if marks.contains(low) { return true }
+    let slash = bloodtrail.sys.SLASH.byte(0)
+    for i in 1..low.len() { if low.byte(i) == slash && marks.contains(low[0..i].clone()) { return true } }
+    false
+}
+
+/// The marked addresses. `.None` if they cannot be known.
+pub fn load() -> Option<Vec<str>> needs { bloodtrail.sys.Sys, std.sys.Fs } {
+    let dir = bloodtrail.sys.own_place()
+    if dir.is_empty() { return .None }
+    let file = "$dir${bloodtrail.sys.SLASH}keep.txt"
+    let there = std.sys.Fs.exists(file) catch { _ => { return .None } }
+    if !there { return .Some([]) }
+    let body = std.sys.Fs.read_text(file) catch { _ => { return .None } }
+    .Some(read_list(body))
+}
+
+/// Replaces the file as a whole. False if it could not be written.
+pub fn save(paths: Vec<str>) -> bool needs { bloodtrail.sys.Sys, std.sys.Fs } {
+    let dir = bloodtrail.sys.own_place()
+    if dir.is_empty() { return false }
+    std.sys.Fs.make_dir_all(dir) catch { _ => { return false } }
+    std.sys.write_text("$dir${bloodtrail.sys.SLASH}keep.txt", write_list(paths)) catch { _ => { return false } }
+    true
+}
+
+test "the list of kept things survives being written and read" {
+    let odd: Vec<str> = ["/a/100%0A", "/b/two\nlines", "C:\\Users\\Ёж\\x", "/c/%25"]
+    let back = read_list(write_list(odd))
+    assert back.len() == 4
+    for i in 0..4u64 { assert back[i] == odd[i] }
+    assert read_list("# only words\r\n\r\n/d\r\n").len() == 1 && read_list("/d\r\n")[0] == "/d"
+}
+
+test "a mark covers what lies in it and nothing beside it" {
+    let s = bloodtrail.sys.SLASH
+    let marks = keys(["${s}h${s}Cache"])
+    assert covers(marks, "${s}h${s}cache") && covers(marks, "${s}h${s}Cache${s}a${s}b")
+    assert !covers(marks, "${s}h${s}Cache2") && !covers(marks, "${s}h") && !covers(Set.new(), "${s}h${s}Cache")
+}

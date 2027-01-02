@@ -14,6 +14,10 @@ pub struct Item {
     pub place: str = ""
     /// The agent's label.
     pub value: str = ""
+    /// The command it runs, as it is written there. Empty if that is unknown.
+    pub runs: str = ""
+    /// Where the entry itself is kept.
+    pub file: str = ""
 }
 
 pub fn Item.id(it: bloodtrail.startup.Item) -> str { "${it.from}|${it.place}|${it.value}|${it.name}" }
@@ -58,7 +62,7 @@ fn folder(mut out: Vec<Item>, dir: str, from: str, said: Option<str>) needs { bl
         // The others wait until something needs them.
         let .Some(at) = when(a.1) else { continue }
         let on: Option<bool> = if said is .Some(s) { .Some(!(is_off(s, a.0) ?? (a.1 & 2 != 0))) } else { .None }
-        out.push(Item { name: short(a.0), from: from.clone(), on, when: move at, how: .Switch, place: move place, value: a.0.clone() })
+        out.push(Item { name: short(a.0), from: from.clone(), on, when: move at, how: .Switch, runs: bloodtrail.sys.agent_runs(place), file: place.clone(), place: move place, value: a.0.clone() })
     }
 }
 

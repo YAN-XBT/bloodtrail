@@ -451,3 +451,117 @@ test "the startup grid follows the keys and the highlighted segment" {
     update(mut s, .Step(1))
     assert first_row(s) == 1 && same(s, .Item(21))
 }
+
+fn look_for(mut s: State, what: str) {
+    update(mut s, .Click(.Back))
+    update(mut s, .Click(.Find))
+    for c in what.chars() { let one = ""; one.push_char(c); update(mut s, .Type(one)) }
+}
+
+test "the search finds apps and processes by name, pid, path, address and port" {
+    let s = two()
+    update(mut s, .Click(.Tab(1)))
+    s.snap.apps[0].path = "/opt/Tools/small"
+    s.snap.apps[0].members = [bloodtrail.model.Member { pid: 11, name: "main", mem: 9, cpu: 0 }, bloodtrail.model.Member { pid: 4312, name: "Helper", mem: 5, cpu: 0 }]
+    s.snap.apps[0].conns = [bloodtrail.model.Conn { pid: 4312, addr: "203.0.113.7", port: 8443 }]
+    s.snap.apps[1].members = [bloodtrail.model.Member { pid: 31, name: "other", mem: 9, cpu: 0 }]
+    s.snap.apps[1].conns = []
+    s.snap.rest = [bloodtrail.model.Member { pid: 77, name: "daemon", mem: 3, cpu: 0 }]
+    s.snap.other_conns = [bloodtrail.model.Conn { pid: 77, addr: "2001:db8::5", port: 53 }]
+    // By name or path: the app alone.
+    for q in ["SMALL", "tools"] { look_for(mut s, q); assert task_lines(s).len() == 1 && task_lines(s)[0] == (0, .None) }
+    // By something in it: the app and only the process that fits.
+    for q in ["helper", "4312", "pid 4312", "203.0.113", "8443", "113.7:8443"] { look_for(mut s, q); let l = task_lines(s); assert l.len() == 2 && l[0] == (0, .None) && l[1] == (0, .Some(1)) }
+    assert link(s, 4312, s.snap.apps[0].conns) == "203.0.113.7:8443"
+    // Numbers must fit whole: 1 is not 11, 31 or 4312.
+    look_for(mut s, "443")
+    assert task_lines(s).is_empty()
+    for q in ["daemon", "db8::5", "77", "53"] { look_for(mut s, q); let l = task_lines(s); assert l.len() == 2 && l[0] == (2, .None) && l[1] == (2, .Some(0)) }
+    look_for(mut s, "no such thing")
+    assert task_lines(s).is_empty() && hit(s, 100.0, 260.0) == .Nothing
+    let w = ui.Scene.open<Msg>(1024, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+}
+
+test "typing goes to the search only after a click there, and Back clears it" {
+    let s = two()
+    update(mut s, .Click(.Tab(1)))
+    update(mut s, .Type("x"))
+    assert s.find.is_empty() && hit(s, 850.0, 185.0) == .Find
+    look_for(mut s, " ёж1")
+    assert s.find == "ёж1" && hit(s, 1055.0, 185.0) == .Back
+    update(mut s, .Erase)
+    update(mut s, .Erase)
+    assert s.find == "ё"
+    // A click elsewhere ends typing but not the search. So does a look at one app.
+    update(mut s, .Click(.Sort(2)))
+    update(mut s, .Type("z"))
+    assert !s.finding && s.find == "ё"
+    update(mut s, .Click(.App(0)))
+    update(mut s, .Click(.Back))
+    assert s.page == .Tasks && s.find == "ё"
+    update(mut s, .Click(.Back))
+    assert s.find.is_empty()
+    look_for(mut s, "small")
+    update(mut s, .Click(.Tab(0)))
+    assert s.find.is_empty() && !s.finding
+}
+
+fn with_cache() -> State {
+    let s = two()
+    let it = bloodtrail.junk.Item { kind: KINDS[1].clone(), label: "Chrome Default", path: "r", bytes: .Some(50) }
+    s.junk = [move it]
+    s.junk_done = true
+    s.page = .Kind
+    s.picked = KINDS[1].clone()
+    s.keep = .Some([])
+    s.roots.insert("r", "${bloodtrail.sys.SLASH}r")
+    s
+}
+
+test "a click on a folder marks it, a second one takes the mark away" {
+    let s = with_cache()
+    let root = "${bloodtrail.sys.SLASH}r"
+    assert hit(s, 1000.0, 420.0) == .Line(0) && hit(s, 1000.0, 500.0) == .Nothing
+    update(mut s, .Hover(.Line(0)))
+    assert same(s, .Line(0)) && kind_lines(s)[0].1 == "KEEP"
+    update(mut s, .Click(.Line(0)))
+    assert s.wish == .Mark && s.mark == root
+    s.keep = .Some(turned([], root, false))
+    assert kind_lines(s)[0].1 == "kept"
+    assert turned([root.clone()], root, false).is_empty() && turned([root.clone()], root, true).len() == 1
+    // Something kept inside it has a line of its own, and can be let go there.
+    s.keep = .Some(["$root${bloodtrail.sys.SLASH}one", "${root}x${bloodtrail.sys.SLASH}two"])
+    assert kind_lines(s).len() == 2 && kind_lines(s)[0].1 != "kept" && behind(s, 1) == "$root${bloodtrail.sys.SLASH}one" && behind(s, 2).is_empty()
+    // Without the list of marks nothing can be marked.
+    s.keep = .None
+    assert hit(s, 1000.0, 420.0) == .Nothing && kind_lines(s).len() == 1
+}
+
+test "a click on the finished list keeps that file and nothing is deleted by it" {
+    let s = with_cache()
+    s.job.phase = .Ready
+    s.job.spots.push(bloodtrail.clean.Spot { label: "x", root: "r", way: .Whole, owners: [] })
+    for i in 0..3u64 { s.job.files.push(bloodtrail.clean.File { spot: 0, path: "f$i", size: 10 + i, id: i + 1 }); s.job.shown.push(2 - i) }
+    s.job.bytes = 33
+    assert hit(s, 800.0, 105.0) == .Line(0) && hit(s, 800.0, 148.0) == .Line(2) && hit(s, 800.0, 160.0) == .Nothing
+    update(mut s, .Click(.Line(0)))
+    assert s.wish == .Mark && s.mark == "r${bloodtrail.sys.SLASH}f2" && s.job.files.len() == 2 && s.job.bytes == 21 && s.dialog.ask == .Nothing
+}
+
+test "the startup question names the command and the file, however long" {
+    let long = "\"C:\\Program Files\\Some Company\\Some Product\\Application\\updater-service-host.exe\" --type=background --channel=stable --silent --last"
+    for a in [Ask.Switch, Ask.Fixed] {
+        let d = Dialog { ask: a, name: "x", detail: "Set in: your registry", runs: long.clone(), file: long.clone() }
+        let w = words(d)
+        assert w.lines[0].starts_with("Runs \"C:") || a == .Fixed
+        let height: f32 = 356.0
+        for l in w.lines { assert letters(l) <= 60; height += if l.is_empty() { 10.0 } else { 23.0 } }
+        assert height - 23.0 <= 470.0
+        let told = ""
+        for l in w.lines { told.push(l) }
+        assert told.contains("--last")
+    }
+    assert words(Dialog { ask: .Switch }).lines[1] == "Runs unknown"
+}

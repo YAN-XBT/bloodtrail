@@ -27,6 +27,7 @@ pub extern service Sys {
     fn held(root: [u8], mut out: [u8]) -> i64 = "bt_held"
     fn dir_close(d: u64) = "bt_dir_close"
     fn agent(p: [u8], mut out: [u8], mut flags: u32) -> u64 = "bt_agent"
+    fn agent_runs(p: [u8], mut out: [u8]) -> u64 = "bt_agent_runs"
     fn disabled(mut out: [u8]) -> i64 = "bt_disabled"
     fn switch(label: [u8], on: i32) -> i32 = "bt_switch"
     fn seen() -> i32 = "bt_seen"
@@ -239,6 +240,12 @@ pub fn home() -> str needs { Sys } {
     text(b, n)
 }
 
+/// Where this program keeps its own few notes. Empty if that is unknown.
+pub fn own_place() -> str needs { Sys } {
+    let h = home()
+    if h.is_empty() { "" } else { "$h/Library/Application Support/BloodTrail" }
+}
+
 pub fn temp() -> str needs { Sys } {
     let b = Vec.filled<u8>(1024, 0)
     let n = Sys.temp(mut b)
@@ -276,6 +283,13 @@ pub fn agent(path: str) -> Option<(str, u32)> needs { Sys } {
     let n = Sys.agent(path, mut b, mut f)
     if n == 0 { return .None }
     .Some((text(b, n), f))
+}
+
+/// The program one launch agent runs, with its arguments. Empty if its file does not say.
+pub fn agent_runs(path: str) -> str needs { Sys } {
+    let b = Vec.filled<u8>(4096, 0)
+    let n = Sys.agent_runs(path, mut b)
+    text(b, n)
 }
 
 pub fn disabled_text() -> Option<str> needs { Sys } {

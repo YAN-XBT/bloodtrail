@@ -13,6 +13,10 @@ pub struct Item {
     /// Where its switch lives in your part of the registry.
     pub place: str = ""
     pub value: str = ""
+    /// The command it runs, as it is written there. Empty if that is unknown.
+    pub runs: str = ""
+    /// Where the entry itself is kept.
+    pub file: str = ""
 }
 
 pub fn Item.id(it: bloodtrail.startup.Item) -> str { "${it.from}|${it.place}|${it.value}|${it.name}" }
@@ -45,6 +49,9 @@ pub fn switched(old: Vec<u8>, on: bool, now: u64) -> Vec<u8> {
     if !on { for i in 0..8u64 { out[4 + i] = ((now >> (i * 8)) & 255).to_u8() } }
     out
 }
+
+/// The command of a Run entry. Empty if the value is not text.
+pub fn command(kind: u32, data: Vec<u8>) -> str { if kind == 1 || kind == 2 { bloodtrail.sys.text_at(data.view_of(), 0, data.len()) } else { "" } }
 
 /// Flips the switch of one entry; the entry itself is never touched or removed.
 /// False if it cannot be switched from here, has gone, or Windows refused.
@@ -80,7 +87,7 @@ fn run_key(mut out: Vec<Item>, root: u64, path: str, sub: str, from: str) needs 
         let sw = switches(root, sub)
         for v in bloodtrail.sys.values(h) {
             // The unnamed default value is not a program.
-            if !v.name.is_empty() { out.push(Item { name: v.name.clone(), from: from.clone(), on: state(sw, v.name), how: how(root), place: "$OKAY\\$sub", value: v.name.clone() }) }
+            if !v.name.is_empty() { out.push(Item { name: v.name.clone(), from: from.clone(), on: state(sw, v.name), how: how(root), place: "$OKAY\\$sub", value: v.name.clone(), runs: command(v.kind, v.data), file: "${if root == bloodtrail.sys.HKCU { "HKCU" } else { "HKLM" }}\\$path" }) }
         }
         bloodtrail.sys.close(h)
     }
@@ -92,7 +99,7 @@ fn folder(mut out: Vec<Item>, root: u64, path: str, from: str) needs { bloodtrai
     if bloodtrail.sys.list(dir) is .Some(es) {
         for e in es { if !e.dir && std.text.lower(e.name) != "desktop.ini" {
             let shown = if std.text.lower(e.name).ends_with(".lnk") { e.name[0..e.name.len() - 4].clone() } else { e.name.clone() }
-            out.push(Item { name: move shown, from: from.clone(), on: state(sw, e.name), how: how(root), place: "$OKAY\\StartupFolder", value: e.name.clone() })
+            out.push(Item { name: move shown, from: from.clone(), on: state(sw, e.name), how: how(root), place: "$OKAY\\StartupFolder", value: e.name.clone(), file: "$dir\\${e.name}" })
         } }
     }
 }
@@ -110,7 +117,7 @@ pub fn items() -> Vec<Item> needs { bloodtrail.sys.Sys } {
                 for task in bloodtrail.sys.subkeys(k) {
                     if bloodtrail.sys.key(bloodtrail.sys.HKCU, "$TASKS\\$pkg\\$task") is .Open(t) {
                         if bloodtrail.sys.query_u64(t, "State") is .Some(st) {
-                            out.push(Item { name: package_name(pkg), from: "Store app", on: .Some(st == 2 || st == 4), how: if st <= 2 { .Store } else { .Fixed }, place: "$TASKS\\$pkg\\$task", value: "State" })
+                            out.push(Item { name: package_name(pkg), from: "Store app", on: .Some(st == 2 || st == 4), how: if st <= 2 { .Store } else { .Fixed }, place: "$TASKS\\$pkg\\$task", value: "State", file: pkg.clone() })
                         }
                         bloodtrail.sys.close(t)
                     }

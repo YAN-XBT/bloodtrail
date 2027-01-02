@@ -231,6 +231,20 @@ uint64_t bt_agent(const uint8_t *p, size_t n, uint8_t *out, size_t cap, uint32_t
     }
 }
 
+// What a launch agent runs: its arguments in one line, or its program alone.
+uint64_t bt_agent_runs(const uint8_t *p, size_t n, uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        char c[PATH_MAX]; if (!cpath(p, n, c)) return 0;
+        NSDictionary *d = [NSDictionary dictionaryWithContentsOfURL:[NSURL fileURLWithPath:@(c)] error:NULL];
+        id args = d[@"ProgramArguments"], one = d[@"Program"]; NSMutableArray<NSString *> *words = [NSMutableArray array];
+        if ([args isKindOfClass:NSArray.class]) for (id a in args) if ([a isKindOfClass:NSString.class]) [words addObject:a];
+        // `Program` is what really starts; the first argument is then only a name.
+        if ([one isKindOfClass:NSString.class]) { if (words.count) words[0] = one; else [words addObject:one]; }
+        NSString *s = [words componentsJoinedByString:@" "]; if (s.length > 600) s = [s substringToIndex:600];
+        return s.length ? put(s, out, cap) : 0;
+    }
+}
+
 // Runs /bin/launchctl directly, never through a shell. Returns its exit code, or -1.
 static int launchctl(const char *verb, const char *what, uint8_t *out, size_t cap, size_t *got) {
     int fd[2]; if (pipe(fd) != 0) return -1;

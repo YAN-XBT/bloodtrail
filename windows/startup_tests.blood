@@ -13,3 +13,8 @@ test "the switch is written the way Task Manager writes it" {
     assert on[0] == 2 && on[4] == 0 && on[11] == 0 && approved(on) == .Some(true)
     assert switched([6, 0], false, 0)[0] == 7
 }
+
+test "a Run entry shows its command, and only if it is text" {
+    let d: Vec<u8> = [97, 0, 32, 0, 98, 0, 0, 0]
+    assert command(1, d) == "a b" && command(2, d) == "a b" && command(3, d).is_empty() && command(1, []).is_empty()
+}

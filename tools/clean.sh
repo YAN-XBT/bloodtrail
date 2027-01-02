@@ -47,6 +47,9 @@ if [ ! $mac ]; then f "$T/roots.txt"; sudo chown root "$T/roots.txt"; stay+=("$T
 g "$G/Default/Cache/Cache_Data/f_01"; g "$G/Default/Code Cache/js/x_0"; g "$GS/Default/GPUCache/data_1"; g "$GS/ShaderCache/data_0"; ln -s "$W" "$G/Default/Cache/deeper"
 s "$GS/Default/Cookies"; s "$GS/Default/History"; s "$GS/Default/Login Data"; s "$GS/Local State"; s "$G/Profile 1/Cache/Cookies"; s "$G/Profile 1/Cache/f_02"; mkdir -p "$G/Profile 2"; ln -s "$W" "$G/Profile 2/Cache"
 s "$V/Default/Cache/f_03"; g "$Z/ab.default/cache2/entries/AA"; s "$Z/ab.default/cookies.sqlite"; g "$D/Cache/Cache_Data/f_04"; s "$D/Local Storage/token"; s "$H/.npm/_cacache/index"; s "$C/pip/x"
+# What the person marked: a whole cache, one cache file, and something deep in an old temp folder.
+s "$G/Guest Profile/Cache/f_05"; s "$G/Guest Profile/Cache/in/f_06"; s "$GS/Default/GPUCache/mine"; s "$T/mine/deep/x"; s "$T/mine/other"
+K="$S/bloodtrail/keep.txt"; [ $mac ] && K="$S/BloodTrail/keep.txt"
 # A cache file that is open, one that changes after the look, one that gets odd company, and a folder that is a link one level higher.
 s "$D/Code Cache/js/held"; s "$D/Code Cache/js/beside"; g "$D/Code Cache/wasm/free"; s "$D/GPUCache/changed"; g "$D/GPUCache/same"; s "$Z/cd.default/cache2/entries/BB"; s "$W/linked/Cache/work"; ln -s "$W/linked" "$S/discordcanary"
 if [ ! $mac ]; then g "$H/snap/chromium/12/.config/chromium/Default/GPUCache/data"; ln -s 12 "$H/snap/chromium/current"; fi
@@ -56,6 +59,9 @@ all() { (cd / && { find "$H" ! -type d; find "$T/" ! -type d | sed 's#//#/#'; } 
 run() { if [ $mac ]; then CFFIXED_USER_HOME="$H" HOME="$H" TMPDIR="$1/" DYLD_INSERT_LIBRARIES="$X/clock.so" "$B" "$2"; else env -u XDG_CACHE_HOME -u XDG_CONFIG_HOME -u XDG_DATA_HOME HOME="$H" TMPDIR="$1" LD_PRELOAD="$X/clock.so" "$B" "$2"; fi; }
 ok() { if [ "$2" = "$3" ]; then echo "  ok   $1"; else echo "  BAD  $1: got '$2', wanted '$3'"; bad=1; fi; }
 run "$W" look > "$X/docs"; ok "a temp setting that points at documents is refused" "$(grep -c 'Temp.*unusual place' "$X/docs"),$(grep -c 'would.*Temp files' "$X/docs")" 1,0
+# A list of marks that is there but cannot be read: nothing may be cleaned.
+mkdir -p "$K"; run "$T" look > "$X/blind"; ok "marks that cannot be read stop all cleaning" "$(grep -c '^would' "$X/blind"),$(grep -c 'Cannot read what you chose' "$X/blind" | sed 's/[1-9].*/some/')" 0,some; rmdir "$K"
+printf '# words\n%s\n%s\n%s\n' "$G/Guest Profile/Cache" "$GS/Default/GPUCache/mine" "$([ $mac ] && cd "$T" && pwd -P || echo "$T")/mine/deep/x" > "$K"
 all > "$X/a"; run "$T" "$X/go" > "$X/said" & p=$!; for i in $(seq 100); do grep -q '^ready' "$X/said" && break; sleep 0.2; done; all > "$X/b"
 ok "looking deletes nothing" "$(diff "$X/a" "$X/b")" ""; ok "a program that is open keeps its cache" "$(grep -c 'note.*Vivaldi.*open' "$X/said")" 1; ok "a cache behind a linked folder is refused" "$(grep -c 'note.*Discord Canary: an unusual place' "$X/said")" 1
 # Between the look and the yes: one file is written to, one folder becomes a link, one file is new.

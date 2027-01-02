@@ -91,3 +91,8 @@ test "recordings on missing audio sources are not reported as microphones" {
     assert recorders(one(1, 61, "no", "4011"), "61\talsa_input.mic").is_empty()
     assert recorders(one(1, 61, "no", "4011"), "61\t speakers.monitor  \tPipeWire\n").is_empty()
 }
+
+test "a service file tells what it runs, from the right part" {
+    let body = "[Unit]\nExecStart=wrong\n[Service]\nExecStart=/usr/bin/a --b=c\n[Timer]\nUnit=x.service\n"
+    assert bloodtrail.startup.in_part(body, "[Service]", "ExecStart") == .Some("/usr/bin/a --b=c") && bloodtrail.startup.in_part(body, "[Timer]", "Unit") == .Some("x.service") && bloodtrail.startup.in_part(body, "[Install]", "WantedBy").is_none()
+}

@@ -40,6 +40,10 @@ pub struct Job {
     pub notes: Vec<str> = []
     /// Things in the temp folder left alone: changed lately, in use, or not plain files.
     pub kept: u64 = 0
+    /// Things left alone because the person marked them.
+    pub asked: u64 = 0
+    /// The marks, as keys of `bloodtrail.keep`.
+    marks: Set<str> = Set.new()
     pub next: u64 = 0
     pub gone: u64 = 0
     pub left: u64 = 0
@@ -49,6 +53,8 @@ pub struct Job {
     units: Vec<bloodtrail.sys.Entry> = []
     unit: bool = false
     bad: bool = false
+    /// The thing at hand stays because of a mark.
+    marked: bool = false
     unit_files: Vec<File> = []
     unit_twins: Set<u64> = Set.new()
     unit_dirs: Vec<str> = []
@@ -104,8 +110,14 @@ pub fn can(items: Vec<bloodtrail.junk.Item>, kind: str) -> bool {
     false
 }
 
-pub fn start(items: Vec<bloodtrail.junk.Item>, kind: str) -> Job needs { bloodtrail.sys.Sys } {
+/// `keep` holds the addresses that must never be cleaned. Not knowing them means cleaning nothing.
+pub fn start(items: Vec<bloodtrail.junk.Item>, kind: str, keep: Option<Vec<str>>) -> Job needs { bloodtrail.sys.Sys } {
     let j = Job { phase: .Look, kind: kind.clone() }
+    let .Some(paths) = keep else {
+        j.notes.push("Cannot read what you chose to keep, so nothing is cleaned.")
+        return j
+    }
+    j.marks = bloodtrail.keep.keys(paths)
     let .Some(procs) = programs() else {
         j.notes.push("Cannot see what is running, so nothing is cleaned.")
         return j
@@ -117,6 +129,7 @@ pub fn start(items: Vec<bloodtrail.junk.Item>, kind: str) -> Job needs { bloodtr
         // The true address decides, not the one the system's settings claim.
         let root = bloodtrail.sys.real(it.path) ?? ""
         if root.is_empty() || !bloodtrail.junk.fits(it, root) || (way == .Whole && !bloodtrail.junk.in_place(it, root)) { j.notes.push("${it.label}: an unusual place, left alone"); continue }
+        if bloodtrail.keep.covers(j.marks, root) { j.asked += 1; continue }
         let t = Spot { label: it.label.clone(), root: move root, way, owners: bloodtrail.junk.owners(it), games: bloodtrail.junk.games(it) }
         let why = trouble(t, procs)
         if why.is_empty() { j.spots.push(move t) } else { j.notes.push(move why) }
@@ -185,6 +198,11 @@ fn consider(mut j: Job, e: bloodtrail.sys.Entry, dir: str, old: bool) {
     // Removing one hard link changes the stamp of the others. Keep the whole temp folder in that case.
     if old && !e.dir && e.twin != 0 && !j.unit_twins.insert(e.twin) { j.bad = true; return }
     let path = if dir.is_empty() { e.name.clone() } else { "$dir${bloodtrail.sys.SLASH}${e.name}" }
+    if !j.marks.is_empty() && j.marks.contains(bloodtrail.keep.key(under(j.spots[j.at - 1].root, path))) {
+        // An old temp thing goes or stays as a whole, a cache can lose its other files.
+        if old { j.bad = true; j.marked = true } else { j.asked += 1 }
+        return
+    }
     if e.dir {
         j.unit_dirs.push(path.clone())
         j.todo.push(move path)
@@ -194,7 +212,7 @@ fn consider(mut j: Job, e: bloodtrail.sys.Entry, dir: str, old: bool) {
 fn close_unit(mut j: Job) {
     let old = j.spots[j.at - 1].way == .Old
     if j.bad {
-        if old { j.kept += 1 } else { j.notes.push("${j.spots[j.at - 1].label}: holds something unexpected, left alone") }
+        if j.marked { j.asked += 1 } else if old { j.kept += 1 } else { j.notes.push("${j.spots[j.at - 1].label}: holds something unexpected, left alone") }
     } else {
         for f in j.unit_files {
             if j.ids.insert(f.id) || f.id == 0 { j.bytes += f.size }
@@ -204,6 +222,7 @@ fn close_unit(mut j: Job) {
     }
     j.unit = false
     j.bad = false
+    j.marked = false
     j.todo = []
     j.unit_files = []
     j.unit_twins = Set.new()
@@ -212,13 +231,49 @@ fn close_unit(mut j: Job) {
 
 fn finish(mut j: Job) {
     if j.kept > 0 { j.notes.push("${j.kept} things in use or changed in the last $DAYS days stay") }
-    let keys: Vec<(u64, u64)> = []
-    for i in 0..j.files.len() { keys.push((j.files[i].size, i)) }
-    keys.sort_by { a, b => b.0.cmp(a.0) }
-    for i in 0..std.num.min(keys.len(), 500) { j.shown.push(keys[i].1) }
+    biggest(mut j)
     j.units = []
     j.todo = []
     j.phase = .Ready
+}
+
+fn biggest(mut j: Job) {
+    let keys: Vec<(u64, u64)> = []
+    for i in 0..j.files.len() { keys.push((j.files[i].size, i)) }
+    keys.sort_by { a, b => b.0.cmp(a.0) }
+    j.shown = []
+    for i in 0..std.num.min(keys.len(), 500) { j.shown.push(keys[i].1) }
+}
+
+/// Takes one file off the finished list and gives the address to keep: the file itself, or the whole thing in the temp folder it belongs to.
+pub fn spare(mut j: Job, file: u64) -> Option<str> {
+    if j.phase != .Ready || file >= j.files.len() { return .None }
+    let spot = j.files[file].spot
+    let old = j.spots[spot].way == .Old
+    let what = if old { first(j.files[file].path) } else { j.files[file].path.clone() }
+    let files: Vec<File> = []
+    let ids: Set<u64> = Set.new()
+    j.bytes = 0
+    for f in j.files {
+        if f.spot == spot && (if old { first(f.path) == what } else { f.path == what }) { continue }
+        if ids.insert(f.id) || f.id == 0 { j.bytes += f.size }
+        files.push(File { spot: f.spot, path: f.path.clone(), size: f.size, id: f.id, stamp: f.stamp })
+    }
+    let dirs: Vec<(u64, str)> = []
+    j.folders = Set.new()
+    for d in j.dirs {
+        if d.0 == spot && old && first(d.1) == what { continue }
+        let _ = j.folders.insert("${d.0}|${d.1}")
+        dirs.push((d.0, d.1.clone()))
+    }
+    j.files = move files
+    j.dirs = move dirs
+    j.ids = move ids
+    j.asked += 1
+    let full = under(j.spots[spot].root, what)
+    let _ = j.marks.insert(bloodtrail.keep.key(full))
+    biggest(mut j)
+    .Some(full)
 }
 
 pub fn full(j: Job, f: File) -> str { under(j.spots[f.spot].root, f.path) }
@@ -324,6 +379,12 @@ pub fn wipe(mut j: Job, budget: u64) -> bool needs { bloodtrail.sys.Sys } {
         enter(mut j, spot)
         if j.spots[spot].stop { j.left += 1; continue }
         let top = first(j.files[k].path)
+        // The marks count once more, right here.
+        if !j.marks.is_empty() && bloodtrail.keep.covers(j.marks, full(j, j.files[k])) {
+            j.left += 1
+            if old { let _ = j.held.insert(held_key(spot, top)) }
+            continue
+        }
         if !old && j.held.contains(held_key(spot, top)) { j.left += 1; continue }
         if old && !may_go(mut j, spot, top, k) { j.left += 1; continue }
         if bloodtrail.sys.wipe(j.spots[spot].root, j.files[k].path, j.files[k].id, j.files[k].stamp, if old { DAYS * 86400 } else { 0 }, true) is .Some(b) { j.gone += 1; j.freed += b } else {
@@ -342,4 +403,34 @@ test "two names of one file keep the entire old folder" {
     }
     close_unit(mut j)
     assert j.files.is_empty() && j.kept == 1
+}
+
+fn listed() -> Job {
+    let s = bloodtrail.sys.SLASH
+    Job { phase: .Ready, spots: [Spot { label: "cache", root: "${s}c", way: .Whole, owners: [] }, Spot { label: "temp", root: "${s}t", way: .Old, owners: [] }],
+        files: [File { spot: 0, path: "a", size: 5, id: 1 }, File { spot: 0, path: "b", size: 7, id: 2 }, File { spot: 1, path: "old${s}x", size: 11, id: 3 }, File { spot: 1, path: "old${s}y", size: 13, id: 4 }, File { spot: 1, path: "older", size: 17, id: 5 }],
+        dirs: [(1, "old")], bytes: 53 }
+}
+
+test "keeping one file takes it off the list, and an old temp thing as a whole" {
+    let s = bloodtrail.sys.SLASH
+    let j = listed()
+    assert spare(mut j, 1) == .Some("${s}c${s}b")
+    assert j.files.len() == 4 && j.bytes == 46 && j.dirs.len() == 1 && j.shown.len() == 4
+    assert spare(mut j, 1) == .Some("${s}t${s}old")
+    assert j.files.len() == 2 && j.bytes == 22 && j.dirs.is_empty() && j.asked == 2
+    assert j.files[j.shown[0]].path == "older"
+    assert spare(mut j, 9) == .None
+}
+
+test "a marked file stays while the rest of its cache goes, a marked temp thing stays whole" {
+    let s = bloodtrail.sys.SLASH
+    let j = Job { at: 1, spots: [Spot { label: "cache", root: "${s}c", way: .Whole, owners: [] }], marks: bloodtrail.keep.keys(["${s}C${s}Two", "${s}t${s}old${s}two"]) }
+    for name in ["one", "two"] { consider(mut j, bloodtrail.sys.Entry { name: name.clone(), dir: false, link: false, size: 12 }, "", false) }
+    close_unit(mut j)
+    assert j.files.len() == 1 && j.files[0].path == "one" && j.asked == 1
+    j.spots = [Spot { label: "temp", root: "${s}t", way: .Old, owners: [] }]
+    for name in ["one", "two"] { consider(mut j, bloodtrail.sys.Entry { name: name.clone(), dir: false, link: false, size: 12, age: DAYS * 86400 }, "old", true) }
+    close_unit(mut j)
+    assert j.files.len() == 1 && j.asked == 2 && j.kept == 0
 }

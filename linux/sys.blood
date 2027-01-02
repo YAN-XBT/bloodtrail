@@ -288,6 +288,12 @@ pub fn own_folder(name: str, usual: str) -> str needs { Sys } {
     if h.is_empty() { "" } else { "$h/$usual" }
 }
 
+/// Where this program keeps its own few notes. Empty if that is unknown.
+pub fn own_place() -> str needs { Sys } {
+    let c = own_folder("XDG_CONFIG_HOME", ".config")
+    if c.is_empty() { "" } else { "$c/bloodtrail" }
+}
+
 /// A small startup file.
 pub fn read_text(path: str) -> Option<str> needs { Sys } {
     let b = Vec.filled<u8>(65536, 0)

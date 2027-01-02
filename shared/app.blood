@@ -2,8 +2,8 @@
 namespace bloodtrail.app
 
 @derive(Copy, Eq) pub enum Page { Trail, Tasks, Junk, Startup, Autopsy, Kind }
-@derive(Copy, Eq) pub enum Hit { Nothing, Tab(u64), Memory, Cpu, App(u64), Kind(u64), Item(u64), Row(u64), Sort(u64), Rest, Back, Shut(u64), Clean, Yes, No }
-@derive(Copy, Eq) pub enum Msg { Hover(Hit), Click(Hit), Scroll(i64), Step(i64), Open }
+@derive(Copy, Eq) pub enum Hit { Nothing, Tab(u64), Memory, Cpu, App(u64), Kind(u64), Item(u64), Row(u64), Sort(u64), Rest, Back, Shut(u64), Line(u64), Find, Clean, Yes, No }
+@derive(Eq) pub enum Msg { Hover(Hit), Click(Hit), Scroll(i64), Step(i64), Open, Type(str), Erase }
 
 /// One coloured part of the iris.
 pub struct Part { pub key: str, pub amount: f64 }
@@ -14,7 +14,7 @@ pub struct Dial { pub whole: f64 = 0.0, pub used: f64 = 0.0, pub parts: Vec<Part
 /// The question or answer on top of the page.
 @derive(Copy, Eq) pub enum Ask { Nothing, Close, Force, Waiting, Closed, Stuck, Switch, Fixed, Failed, Clean, Cleaning, Cleaned }
 /// What the main loop has to do in the system next. Only a yes in the window sets the last four.
-@derive(Copy, Eq) pub enum Wish { Nothing, Look, Weigh, Halt, Close, Force, Switch, Clean }
+@derive(Copy, Eq) pub enum Wish { Nothing, Look, Weigh, Halt, Close, Force, Switch, Clean, Mark }
 
 pub struct Dialog {
     pub ask: Ask = .Nothing
@@ -31,6 +31,9 @@ pub struct Dialog {
     pub guard: str = ""
     /// The startup entry in full: short names can be the same.
     pub detail: str = ""
+    /// What the entry runs and where it is kept.
+    pub runs: str = ""
+    pub file: str = ""
     /// Switch the startup entry on rather than off.
     pub turn_on: bool = false
     /// The entry starts at sign in, not on its own schedule.
@@ -60,6 +63,9 @@ pub struct State {
     /// Tasks: the column that sorts, and the app whose processes are listed, or REST.
     pub sort: u64 = 2
     pub open: str = ""
+    /// Tasks: what is being looked for, and whether letters go there.
+    pub find: str = ""
+    pub finding: bool = false
     /// Milliseconds since the current page opened; drives the opening motion.
     pub age: u64 = 0
     pub fresh: bool = true
@@ -69,6 +75,14 @@ pub struct State {
     pub junk_done: bool = false
     /// What can be cleaned on the open page of junk, and how far it has got.
     pub job: bloodtrail.clean.Job = bloodtrail.clean.Job {}
+    /// What must never be cleaned. `.None` if that is not known, and then nothing is.
+    pub keep: Option<Vec<str>> = .None
+    /// The last change could not be written down.
+    pub unsaved: bool = false
+    /// True addresses of the junk folders, by the address they were found at.
+    pub roots: Map<str, str> = Map.new()
+    /// The address to mark or unmark next.
+    pub mark: str = ""
     pub startup: Vec<bloodtrail.startup.Item> = []
     pub self_mem: Option<u64> = .None
 }
@@ -162,7 +176,7 @@ fn scroll_max(s: State) -> u64 {
         .Trail => over(s.order.len(), ROWS)
         .Startup => (over(s.startup.len(), NAMES) + 4) / 5
         .Autopsy => if index_of(s, s.picked) is .Some(i) { over(s.snap.apps[i].conns.len(), FIT) } else { 0 }
-        .Kind => over(if s.job.phase == .Ready { s.job.shown.len() } else { folders(s, s.picked).len() }, FIT)
+        .Kind => over(if s.job.phase == .Ready { s.job.shown.len() } else { kind_lines(s).len() }, FIT)
         .Junk => 0
         .Tasks => over(task_lines(s).len(), TASK_ROWS)
     }
@@ -276,7 +290,9 @@ pub fn hit(s: State, x: f32, y: f32) -> Hit {
     if in_box(x, y, 558.0, 8.0, 62.0, 34.0) { return .Tab(1) }
     if in_box(x, y, 628.0, 8.0, 56.0, 34.0) { return .Tab(2) }
     if in_box(x, y, 692.0, 8.0, 76.0, 34.0) { return .Tab(3) }
-    if s.page == .Autopsy || s.page == .Kind { return if in_box(x, y, 32.0, 56.0, 160.0, 34.0) { .Back } else { .Nothing } }
+    if (s.page == .Autopsy || s.page == .Kind) && in_box(x, y, 32.0, 56.0, 160.0, 34.0) { return .Back }
+    if s.page == .Autopsy { return .Nothing }
+    if s.page == .Kind { return hit_kind(s, x, y) }
     if s.page == .Tasks { return hit_tasks(s, x, y) }
     if s.page == .Trail && in_box(x, y, 742.0, 474.0, 62.0, 26.0) { return .Memory }
     if s.page == .Trail && in_box(x, y, 810.0, 474.0, 48.0, 26.0) { return .Cpu }
@@ -303,8 +319,15 @@ const COL_ENDS: [f32; 5] = [320.0, 430.0, 680.0, 820.0, 910.0]
 const TASK_Y: f32 = 250.0
 const TASK_H: f32 = 26.0
 pub const TASK_ROWS: u64 = 20
+/// The search box.
+const FIND_X: f32 = 795.0
+const FIND_Y: f32 = 172.0
+const FIND_W: f32 = 270.0
+const FIND_H: f32 = 30.0
 
 fn hit_tasks(s: State, x: f32, y: f32) -> Hit {
+    if !s.find.is_empty() && in_box(x, y, FIND_X + FIND_W - 30.0, FIND_Y, 30.0, FIND_H) { return .Back }
+    if in_box(x, y, FIND_X, FIND_Y, FIND_W, FIND_H) { return .Find }
     if y >= TASK_Y - 28.0 && y < TASK_Y { for i in 0..5u64 { if x >= COLS[i] - 12.0 && x < COL_ENDS[i] { return .Sort(i) } }; return .Nothing }
     if x < 20.0 || x > 1260.0 || y < TASK_Y || y >= TASK_Y + TASK_H * TASK_ROWS.to_f32() { return .Nothing }
     let lines = task_lines(s)
@@ -321,6 +344,7 @@ pub fn task_order(s: State) -> Vec<u64> {
     let keys: Vec<(u64, u64)> = []
     for i in 0..s.snap.apps.len() {
         let a = s.snap.apps[i]
+        if !s.find.is_empty() && !named(s, a) && matching(s, a.members, a.conns).is_empty() { continue }
         keys.push((match s.sort { 1 => a.procs, 2 => a.mem, 3 => a.cpu, 4 => a.servers.unwrap_or(0), _ => 0 }, i))
     }
     if s.sort == 0 { keys.sort_by { a, b => std.text.lower(s.snap.apps[a.1].name).cmp(std.text.lower(s.snap.apps[b.1].name)) } } else {
@@ -328,6 +352,36 @@ pub fn task_order(s: State) -> Vec<u64> {
     }
     let out: Vec<u64> = []
     for k in keys { out.push(k.1) }
+    out
+}
+
+/// Whether the app itself is what is looked for, by its name or where its files are.
+fn named(s: State, a: bloodtrail.model.App) -> bool {
+    let q = std.text.lower(s.find)
+    if std.text.lower(a.name).contains(q) || std.text.lower(a.path).contains(q) { return true }
+    for p in a.paths { if std.text.lower(p).contains(q) { return true } }
+    false
+}
+
+/// A connection that fits what is looked for: part of its address, its port, or both.
+fn link(s: State, pid: u32, conns: Vec<bloodtrail.model.Conn>) -> str {
+    if s.find.is_empty() { return "" }
+    let q = std.text.lower(s.find)
+    for c in conns {
+        if c.pid != pid { continue }
+        let full = if c.addr.contains(":") { "[${c.addr}]:${c.port}" } else { "${c.addr}:${c.port}" }
+        if c.addr.contains(q) || "${c.port}" == q || (q.contains(":") && full.contains(q)) { return full }
+    }
+    ""
+}
+
+/// The processes that fit: by name, by number, or by a connection of theirs.
+fn matching(s: State, ms: Vec<bloodtrail.model.Member>, conns: Vec<bloodtrail.model.Conn>) -> Set<u64> {
+    let q = std.text.lower(s.find)
+    let out: Set<u64> = Set.new()
+    for i in 0..ms.len() {
+        if std.text.lower(ms[i].name).contains(q) || "${ms[i].pid}" == q || "pid ${ms[i].pid}" == q || !link(s, ms[i].pid, conns).is_empty() { let _ = out.insert(i) }
+    }
     out
 }
 
@@ -343,15 +397,27 @@ fn inner_order(ms: Vec<bloodtrail.model.Member>, cpu: bool) -> Vec<u64> {
 
 /// The lines of the task list: an app, or one process of the opened app. Numbered past the apps come
 /// the system and everything else; opened, first the memory outside all processes, numbered past
-/// its processes, then these.
+/// its processes, then these. While something is looked for, only what fits is listed, with the processes that fit.
 pub fn task_lines(s: State) -> Vec<(u64, Option<u64>)> {
     let out: Vec<(u64, Option<u64>)> = []
     for i in task_order(s) {
         out.push((i, .None))
-        if s.snap.apps[i].key != s.open { continue }
+        if s.snap.apps[i].key != s.open {
+            if s.find.is_empty() || named(s, s.snap.apps[i]) { continue }
+            let fit = matching(s, s.snap.apps[i].members, s.snap.apps[i].conns)
+            for q in inner_order(s.snap.apps[i].members, s.sort == 3) { if fit.contains(q) { out.push((i, .Some(q))) } }
+            continue
+        }
         for q in inner_order(s.snap.apps[i].members, s.sort == 3) { out.push((i, .Some(q))) }
     }
     let past = s.snap.apps.len()
+    if !s.find.is_empty() && !std.text.lower(bloodtrail.sys.OTHER).contains(std.text.lower(s.find)) {
+        let fit = matching(s, s.snap.rest, s.snap.other_conns)
+        if fit.is_empty() { return out }
+        out.push((past, .None))
+        for q in inner_order(s.snap.rest, s.sort == 3) { if fit.contains(q) { out.push((past, .Some(q))) } }
+        return out
+    }
     out.push((past, .None))
     if s.open == REST {
         out.push((past, .Some(s.snap.rest.len())))
@@ -785,6 +851,7 @@ fn tasks_page(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
     mono(mut v, mut n, g, x, 142.0, 18.0, bone(), "hide behind them")
     if s.snap.procs is .Some(all) { mono(mut v, mut n, g, x, 168.0, 13.0, dim(), "${all - std.num.min(mine, all)} more are ${bloodtrail.sys.OTHER}") }
 
+    find_box(s, mut v, mut n, g)
     let t = totals(s)
     figure(mut v, mut n, g, 795.0, 98.0, "MEMORY IN USE", if s.snap.mem_used is .Some(q) { bloodtrail.model.bytes_text(q) } else { "unknown" }, bone())
     figure(mut v, mut n, g, 955.0, 98.0, "CPU", if s.snap.cpu_total is .Some(q) { bloodtrail.model.pct_text(bloodtrail.model.permille(s.snap.cpu_busy.unwrap_or(0), q)) } else { "unknown" }, bone())
@@ -817,7 +884,7 @@ fn tasks_page(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
                 if m >= s.snap.rest.len() {
                     mono(mut v, mut n, g, 68.0, y, 13.0, dim(), bloodtrail.sys.LOOSE)
                     mono(mut v, mut n, g, COLS[2], y, 13.0, dim(), size_text(bloodtrail.model.loose(s.snap.mem_used, apps, s.snap.rest)))
-                } else { member(s, mut v, mut n, g, y, s.snap.rest[m]) }
+                } else { member(s, mut v, mut n, g, y, s.snap.rest[m], s.snap.other_conns) }
                 continue
             }
             if s.hover_rest { lit(mut v, g, 20.0, top, 1240.0, TASK_H) }
@@ -833,7 +900,7 @@ fn tasks_page(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
         }
         let a = apps[q.0]
         if q.1 is .Some(m) {
-            member(s, mut v, mut n, g, y, a.members[m])
+            member(s, mut v, mut n, g, y, a.members[m], a.conns)
             continue
         }
         let hot = a.key == s.hover
@@ -853,12 +920,25 @@ fn tasks_page(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
         mono(mut v, mut n, g, 1152.0, y, 13.0, if hot { bone() } else { dim() }, "OPEN")
         if a.guard.is_empty() { mono(mut v, mut n, g, 1204.0, y, 13.0, if hot { red() } else { dim() }, "CLOSE") }
     }
+    if lines.is_empty() { mono(mut v, mut n, g, 50.0, TASK_Y + 18.0, 15.0, bone(), "Nothing running fits that.") }
     mono(mut v, mut n, g, 32.0, 788.0, 13.0, dim(), "Click a program to see its processes, a heading to sort. Nothing closes without your yes.")
     if lines.len() > TASK_ROWS { mono_end(mut v, mut n, g, 1248.0, 788.0, 13.0, dim(), "${from + 1} to ${from + shown} of ${lines.len()}, scroll") }
 }
 
+/// Where one types what to look for.
+fn find_box(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
+    let ink = if s.finding { red() } else { line() }
+    v.canvas("find", full(v)) { mut c, _t => stroke(mut c, g, FIND_X, FIND_Y + FIND_H - 2.0, FIND_X + FIND_W, FIND_Y + FIND_H - 2.0, 1.5, ink) }
+    mono(mut v, mut n, g, FIND_X, FIND_Y + 20.0, 13.0, if s.finding { red() } else { dim() }, "FIND")
+    let x = FIND_X + 44.0
+    if s.find.is_empty() && !s.finding { mono(mut v, mut n, g, x, FIND_Y + 20.0, 13.0, dim(), "name, pid, path, address"); return }
+    mono(mut v, mut n, g, x, FIND_Y + 20.0, 15.0, bone(), "${tail(s.find, 22)}${if s.finding { "_" } else { "" }}")
+    if !s.find.is_empty() { mono_end(mut v, mut n, g, FIND_X + FIND_W - 8.0, FIND_Y + 20.0, 13.0, dim(), "X") }
+}
+
 /// One process under an opened line.
-fn member(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet, y: f32, p: bloodtrail.model.Member) {
+fn member(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet, y: f32, p: bloodtrail.model.Member, conns: Vec<bloodtrail.model.Conn>) {
+    mono(mut v, mut n, g, COLS[4], y, 13.0, bone(), link(s, p.pid, conns))
     mono(mut v, mut n, g, 68.0, y, 13.0, dim(), if p.name.is_empty() { "unknown" } else { clip(p.name, 32) })
     mono(mut v, mut n, g, COLS[1], y, 13.0, dim(), "pid ${p.pid}")
     mono(mut v, mut n, g, COLS[2], y, 13.0, dim(), if p.known { bloodtrail.model.bytes_text(p.mem) } else { "unknown" })
@@ -944,9 +1024,8 @@ fn findings(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet, d: Dial, key: s
     if total == 0 { mono(mut v, mut n, g, 890.0, 425.0, 17.0, bone(), nothing); return }
     let from = first_row(s)
     let seen = std.num.min(total - from, FIT)
-    let roomy = total <= 16 && widest(lines) <= 21
-    let gap: f32 = if roomy { 38.0 } else { 21.0 }
-    let size: f32 = if roomy { 20.0 } else { 13.0 }
+    let gap = gap_of(lines)
+    let size: f32 = if gap > 30.0 { 20.0 } else { 13.0 }
     let y0 = 420.0 - (seen - 1).to_f32() * gap / 2.0
     let p = ease(s.age, 300, 700)
     v.canvas("veins", full(v)) { mut c, _t =>
@@ -961,11 +1040,15 @@ fn findings(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet, d: Dial, key: s
     for j in 0..seen {
         let q = lines[from + j]
         let y = y0 + j.to_f32() * gap + size * 0.33
+        if s.page == .Kind && s.hover == "${from + j}" { lit(mut v, g, 912.0, y0 + (j.to_f32() - 0.5) * gap, 340.0, gap) }
         mono(mut v, mut n, g, 920.0, y, size, bone(), clip(q.0, 39))
         mono_end(mut v, mut n, g, 1246.0, y, size, dim(), q.1)
     }
     if total > FIT { mono_end(mut v, mut n, g, 1246.0, 768.0, 13.0, dim(), "${from + 1} to ${from + seen} of $total, scroll for more") }
 }
+
+/// Few short lines stand wider apart.
+fn gap_of(lines: Vec<(str, str)>) -> f32 { if lines.len() <= 16 && widest(lines) <= 21 { 38.0 } else { 21.0 } }
 
 fn widest(lines: Vec<(str, str)>) -> u64 {
     let most: u64 = 0
@@ -1037,6 +1120,72 @@ fn junk_page(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
     note(mut v, mut n, g, 1248.0, 676.0, "one thread is one folder")
 }
 
+/// Whether BLOOD TRAIL cleans this folder at all, so that keeping it means something.
+fn keepable(s: State, it: bloodtrail.junk.Item) -> bool { s.keep.is_some() && !it.path.is_empty() && bloodtrail.junk.way(it) != .Never && s.roots.lookup(it.path).is_some() }
+
+fn is_marked(s: State, it: bloodtrail.junk.Item) -> bool {
+    let .Some(paths) = s.keep else { return false }
+    let .Some(root) = s.roots.lookup(it.path) else { return false }
+    bloodtrail.keep.covers(bloodtrail.keep.keys(paths), root)
+}
+
+/// Marked things inside the folders of this kind.
+pub fn inner_marks(s: State, kind: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(paths) = s.keep else { return out }
+    for p in paths {
+        for it in s.junk {
+            if it.kind != kind { continue }
+            let .Some(root) = s.roots.lookup(it.path) else { continue }
+            if bloodtrail.keep.key(p).starts_with(bloodtrail.keep.key("$root${bloodtrail.sys.SLASH}")) { out.push(p.clone()); break }
+        }
+    }
+    out
+}
+
+/// The folders of the picked kind, then what is kept inside them.
+pub fn kind_lines(s: State) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for i in folders(s, s.picked) {
+        let it = s.junk[i]
+        let on = is_marked(s, it)
+        let val = if it.bytes is .Some(b) { "${if it.denied > 0 { "over " } else { "" }}${bloodtrail.model.bytes_text(b)}" } else { if s.junk_done { "unknown" } else { "..." } }
+        if s.hover == "${out.len()}" && keepable(s, it) { val = if on { "CLEAN AGAIN" } else { "KEEP" } } else if on { val = "kept" }
+        out.push((it.label.clone(), move val))
+    }
+    for p in inner_marks(s, s.picked) {
+        let hot = s.hover == "${out.len()}"
+        out.push((tail(p, 37), if hot { "CLEAN AGAIN" } else { "kept" }))
+    }
+    out
+}
+
+/// The address behind a line of the page of one kind of junk. Empty if there is nothing to keep there.
+pub fn behind(s: State, at: u64) -> str {
+    let list = folders(s, s.picked)
+    if at < list.len() { return if keepable(s, s.junk[list[at]]) { s.roots.lookup(s.junk[list[at]].path).unwrap_or("") } else { "" } }
+    let more = inner_marks(s, s.picked)
+    if at - list.len() < more.len() { more[at - list.len()].clone() } else { "" }
+}
+
+fn hit_kind(s: State, x: f32, y: f32) -> Hit {
+    let from = first_row(s)
+    if s.job.phase == .Ready {
+        if x < 652.0 || x > 1252.0 || y < 95.0 { return .Nothing }
+        let at = ((y - 95.0) / 21.0).to_u64()
+        return if at < FIT && from + at < s.job.shown.len() { .Line(from + at) } else { .Nothing }
+    }
+    if s.job.phase != .Idle || !s.junk_done || x < 912.0 || x > 1252.0 { return .Nothing }
+    let lines = kind_lines(s)
+    if lines.is_empty() { return .Nothing }
+    let seen = std.num.min(lines.len() - from, FIT)
+    let gap = gap_of(lines)
+    let top = 420.0 - seen.to_f32() * gap / 2.0
+    if y < top || y >= top + seen.to_f32() * gap { return .Nothing }
+    let at = from + ((y - top) / gap).to_u64()
+    if behind(s, at).is_empty() { .Nothing } else { .Line(at) }
+}
+
 /// The word on the button of a junk page. Empty if there is nothing to press.
 pub fn clean_word(s: State) -> str {
     match s.job.phase {
@@ -1057,7 +1206,7 @@ pub fn tail(p: str, max: u64) -> str {
 /// The files that would go, biggest first, in place of the folders.
 fn going(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
     let total = s.job.shown.len()
-    mono(mut v, mut n, g, 660.0, 78.0, 13.0, dim(), "THESE FILES WOULD GO, BIGGEST FIRST")
+    mono(mut v, mut n, g, 660.0, 78.0, 13.0, dim(), "THESE FILES WOULD GO, BIGGEST FIRST. CLICK ONE TO KEEP IT")
     mono_end(mut v, mut n, g, 1246.0, 78.0, 13.0, dim(), "${s.job.files.len()} files")
     if total == 0 { mono(mut v, mut n, g, 660.0, 425.0, 17.0, bone(), "Nothing here can go right now."); return }
     let from = first_row(s)
@@ -1065,8 +1214,10 @@ fn going(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
     for j in 0..seen {
         let f = s.job.files[s.job.shown[from + j]]
         let y = 110.0 + j.to_f32() * 21.0
+        let hot = s.hover == "${from + j}"
+        if hot { lit(mut v, g, 652.0, y - 15.0, 600.0, 21.0) }
         mono(mut v, mut n, g, 660.0, y, 13.0, bone(), tail(bloodtrail.clean.full(s.job, f), 70))
-        mono_end(mut v, mut n, g, 1246.0, y, 13.0, dim(), bloodtrail.model.bytes_text(f.size))
+        mono_end(mut v, mut n, g, 1246.0, y, 13.0, if hot { bone() } else { dim() }, if hot { "KEEP" } else { bloodtrail.model.bytes_text(f.size) })
     }
     if total > FIT { mono_end(mut v, mut n, g, 1246.0, 768.0, 13.0, dim(), if s.job.files.len() > total { "the $total biggest, scroll for more" } else { "${from + 1} to ${from + seen} of $total, scroll for more" }) }
 }
@@ -1118,15 +1269,16 @@ fn kind_page(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
         }
         mono(mut v, mut n, g, 40.0, 764.0, 13.0, dim(), why)
     }
-    for q in 0..std.num.min(s.job.notes.len(), 5) { mono(mut v, mut n, g, 40.0, 648.0 + q.to_f32() * 17.0, 13.0, dim(), clip(s.job.notes[q], 74)) }
+    let notes: Vec<str> = []
+    if s.unsaved { notes.push("Your choice could not be written down. It holds until you close this.") }
+    if s.job.asked > 0 { notes.push("${s.job.asked} ${if s.job.asked == 1 { "thing stays" } else { "things stay" }} because you chose to keep ${if s.job.asked == 1 { "it" } else { "them" }}") }
+    for q in s.job.notes { notes.push(q.clone()) }
+    for q in 0..std.num.min(notes.len(), 5) { mono(mut v, mut n, g, 40.0, 648.0 + q.to_f32() * 17.0, 13.0, dim(), clip(notes[q], 74)) }
     if s.job.phase == .Ready { going(s, mut v, mut n, g); return }
-    let lines: Vec<(str, str)> = []
-    for i in list {
-        let it = s.junk[i]
-        let val = if it.bytes is .Some(b) { "${if it.denied > 0 { "over " } else { "" }}${bloodtrail.model.bytes_text(b)}" } else { if s.junk_done { "unknown" } else { "..." } }
-        lines.push((it.label.clone(), val))
-    }
-    findings(s, mut v, mut n, g, d, kind, "${(share * 100.0 + 0.5).to_u64()}%", false, "WHERE, FOUND ON ${std.text.ascii_upper_str(bloodtrail.sys.HERE)}", "${list.len()} found", lines, if s.junk_done { "None found here." } else { "Still measuring." })
+    let lines = kind_lines(s)
+    let any = false
+    for i in list { if keepable(s, s.junk[i]) { any = true } }
+    findings(s, mut v, mut n, g, d, kind, "${(share * 100.0 + 0.5).to_u64()}%", false, if any && s.junk_done { "WHERE. CLICK ONE AND IT IS NEVER CLEANED" } else { "WHERE, FOUND ON ${std.text.ascii_upper_str(bloodtrail.sys.HERE)}" }, "${list.len()} found", lines, if s.junk_done { "None found here." } else { "Still measuring." })
 }
 
 fn startup_page(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
@@ -1159,6 +1311,25 @@ fn startup_page(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
 
 /// The words of a dialog. No `yes` means there is nothing to confirm.
 pub struct Words { pub title: str, pub lines: Vec<str>, pub yes: str = "", pub no: str = "CANCEL" }
+
+/// What a startup entry is, in at most `most` lines for its command.
+fn facts(d: Dialog, most: u64) -> Vec<str> {
+    // The file tells two of the same name apart. Without it the detail has to.
+    let out: Vec<str> = []
+    if d.file.is_empty() { out.push(d.detail.clone()) }
+    let rest = if d.runs.is_empty() { "unknown" } else { d.runs.clone() }
+    for q in 0..most {
+        if rest.is_empty() { break }
+        // What does not fit loses its middle part, never its end: the end names the program's options.
+        if q + 1 == most { out.push("${if q == 0 { "Runs " } else { "     " }}${tail(rest, 55)}"); break }
+        let cut = prefix(rest, 55)
+        out.push("${if q == 0 { "Runs " } else { "     " }}${rest[0..cut].clone()}")
+        rest = rest[cut..rest.len()].clone()
+    }
+    if !d.file.is_empty() { out.push("File ${tail(d.file, 55)}") }
+    out.push("")
+    out
+}
 
 pub fn words(d: Dialog) -> Words {
     let count = "${d.targets.len()} ${if d.targets.len() == 1 { "process" } else { "processes" }}"
@@ -1193,11 +1364,22 @@ pub fn words(d: Dialog) -> Words {
             w
         }
         .Switch => if d.turn_on {
-            Words { title: "SWITCH ON ${d.name}?", lines: [d.detail.clone(), if d.at_login { "It will start by itself when you sign in." } else { "It will run by itself again, the way it was set up." }, "", "You can switch it off here again."], yes: "SWITCH ON" }
+            let w = Words { title: "SWITCH ON ${d.name}?", lines: facts(d, 2), yes: "SWITCH ON" }
+            w.lines.push(if d.at_login { "It will start by itself when you sign in." } else { "It will run by itself again, the way it was set up." })
+            w.lines.push("You can switch it off here again.")
+            w
         } else {
-            Words { title: "SWITCH OFF ${d.name}?", lines: [d.detail.clone(), if d.at_login { "It will no longer start by itself when you sign in." } else { "It will no longer run by itself." }, "", "The program stays, and nothing is deleted.", "You can switch it on here again."], yes: "SWITCH OFF" }
+            let w = Words { title: "SWITCH OFF ${d.name}?", lines: facts(d, 2), yes: "SWITCH OFF" }
+            w.lines.push(if d.at_login { "It will no longer start by itself when you sign in." } else { "It will no longer run by itself." })
+            w.lines.push("Nothing is deleted. You can switch it on here again.")
+            w
         }
-        .Fixed => Words { title: d.name.clone(), lines: ["This entry is set for all users or by a policy.", "Changing it needs admin rights,", "and BLOOD TRAIL never asks for them.", "", bloodtrail.sys.FIXED_BY.clone()], no: "OK" }
+        .Fixed => {
+            let w = Words { title: d.name.clone(), lines: facts(d, 1), no: "OK" }
+            w.lines.push("Set for all users or by a policy: that needs admin rights.")
+            w.lines.push(bloodtrail.sys.FIXED_BY.clone())
+            w
+        }
         .Failed => Words { title: "${d.name} DID NOT CHANGE", lines: ["${bloodtrail.sys.SYSTEM} did not accept the change,", "or the entry is no longer there."], no: "OK" }
         .Clean => Words { title: "DELETE ${bloodtrail.model.bytes_text(d.mem)}?", lines: ["${d.left} files of: ${d.name}", "", "They are gone for good and do not go to ${bloodtrail.sys.BIN}.", bloodtrail.junk.about(d.name), "Files that are in use stay."], yes: "DELETE THEM" }
         .Cleaning => Words { title: "CLEANING", lines: ["${d.done.reached + d.done.refused} of ${d.left} files", "${bloodtrail.model.bytes_text(d.mem)} freed so far"], no: "STOP" }
@@ -1220,7 +1402,7 @@ fn dialog(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
     let y: f32 = 356.0
     for i in 0..w.lines.len() {
         if w.lines[i].is_empty() { y += 10.0; continue }
-        mono(mut v, mut n, g, 372.0, y, 16.0, if i < 2 && s.dialog.targets.len() > 0 { dim() } else { bone() }, clip(w.lines[i], 60))
+        mono(mut v, mut n, g, 372.0, y, 16.0, if (i < 2 && s.dialog.targets.len() > 0) || ((s.dialog.ask == .Switch || s.dialog.ask == .Fixed) && i + 3 < w.lines.len()) { dim() } else { bone() }, clip(w.lines[i], 60))
         y += 23.0
     }
     if !w.yes.is_empty() {
@@ -1260,9 +1442,22 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             .Leave => .Send(.Hover(.Nothing))
             .Down { button, .. } => if button is .Left && h != .Nothing { .Send(.Click(h)) } else { .Pass }
             .Wheel { dy, .. } => .Send(.Scroll(if dy < 0.0 { -3 } else { 3 }))
+            .Text { text } => if s.finding { .Send(.Type(text.clone())) } else { .Pass }
             _ => .Pass
         }
     }
+    if s.finding {
+        // Before the first click in the window letters come only this way.
+        for ch in 33..127u32 { v.key(ui.KeyIn.Char { ch }, ui.Mods {}, .Type(letter(ch))) }
+        v.key(ui.KeyIn.Space, ui.Mods {}, .Type(" "))
+        v.key(ui.KeyIn.Backspace, ui.Mods {}, .Erase)
+        v.key(ui.KeyIn.Down, ui.Mods {}, .Step(1))
+        v.key(ui.KeyIn.Up, ui.Mods {}, .Step(-1))
+        v.key(ui.KeyIn.Enter, ui.Mods {}, .Open)
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .Click(.Back))
+        return
+    }
+    if s.page == .Tasks { v.key(ui.KeyIn.Char { ch: '/' }, ui.Mods {}, .Click(.Find)) }
     v.key(ui.KeyIn.Char { ch: '1' }, ui.Mods {}, .Click(.Tab(0)))
     v.key(ui.KeyIn.Char { ch: '2' }, ui.Mods {}, .Click(.Tab(1)))
     v.key(ui.KeyIn.Char { ch: '3' }, ui.Mods {}, .Click(.Tab(2)))
@@ -1277,6 +1472,12 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     v.key(ui.KeyIn.Escape, ui.Mods {}, .Click(.Back))
 }
 
+fn letter(ch: u32) -> str {
+    let out = ""
+    if std.text.Char.check(ch) is .Some(c) { out.push_char(c) }
+    out
+}
+
 /// Whether hovering `h` would change nothing.
 fn same(s: State, h: Hit) -> bool {
     match h {
@@ -1284,6 +1485,7 @@ fn same(s: State, h: Hit) -> bool {
         .Kind(i) => KINDS[i] == s.hover
         .Item(i) => i < s.startup.len() && s.startup[i].id() == s.hover
         .Rest => s.hover_rest
+        .Line(i) => s.hover == "$i"
         _ => s.hover.is_empty() && !s.hover_rest
     }
 }
@@ -1292,6 +1494,9 @@ fn go(mut s: State, p: Page) {
     if s.page == p { return }
     // Coming back from the folders of one kind is not a new look.
     if p == .Junk && s.page != .Kind { s.junk_on = true }
+    // A look at one app and back is still the same search.
+    if p != .Autopsy && !(s.page == .Autopsy && p == .Tasks) { s.find = "" }
+    s.finding = false
     s.page = p
     s.job = bloodtrail.clean.Job {}
     s.age = 0
@@ -1311,7 +1516,7 @@ fn ask_close(mut s: State, i: u64) {
 fn ask_switch(mut s: State, i: u64) {
     if i >= s.startup.len() { return }
     let on = s.startup[i].on == .Some(false)
-    s.dialog = Dialog { ask: if s.startup[i].how == .Fixed { .Fixed } else { .Switch }, key: s.startup[i].id(), name: s.startup[i].name.clone(), detail: s.startup[i].detail(), turn_on: on, at_login: s.startup[i].when.is_empty() }
+    s.dialog = Dialog { ask: if s.startup[i].how == .Fixed { .Fixed } else { .Switch }, key: s.startup[i].id(), name: s.startup[i].name.clone(), detail: s.startup[i].detail(), runs: s.startup[i].runs.clone(), file: s.startup[i].file.clone(), turn_on: on, at_login: s.startup[i].when.is_empty() }
 }
 
 /// Changes the question but keeps what it is about.
@@ -1405,12 +1610,31 @@ pub fn update(mut s: State, m: Msg) {
                 .App(i) | .Row(i) | .Shut(i) => if i < s.snap.apps.len() { s.snap.apps[i].key.clone() } else { "" }
                 .Kind(i) => KINDS[i].clone()
                 .Item(i) => if i < s.startup.len() { s.startup[i].id() } else { "" }
+                .Line(i) => "$i"
                 _ => ""
             }
             s.hover_rest = h == .Rest
             if s.page == .Trail || s.page == .Startup { reveal(mut s) }
         }
-        .Click(h) => match h {
+        .Type(t) => {
+            if !s.finding || letters(s.find) >= 60 { return }
+            for ch in t.chars() { if ch >= 32 { s.find.push_char(ch) } }
+            // A space in front finds nothing.
+            s.find = std.text.trim_start(s.find)
+            s.scroll = 0
+        }
+        .Erase => {
+            if !s.finding { return }
+            let n = letters(s.find)
+            if n > 0 { s.find = s.find[0..prefix(s.find, n - 1)].clone() }
+            s.scroll = 0
+        }
+        .Click(h) => { s.finding = h == .Find; match h {
+            .Line(i) => {
+                if s.job.phase == .Ready { if i < s.job.shown.len() { s.mark = bloodtrail.clean.spare(mut s.job, s.job.shown[i]) ?? "" } } else { s.mark = behind(s, i) }
+                if !s.mark.is_empty() { s.wish = .Mark }
+                s.hover = ""
+            }
             .Tab(0) => go(mut s, .Trail)
             .Tab(1) => go(mut s, .Tasks)
             .Tab(2) => go(mut s, .Junk)
@@ -1429,9 +1653,12 @@ pub fn update(mut s: State, m: Msg) {
                 if s.job.phase == .Idle { s.wish = .Weigh; return }
                 s.dialog = Dialog { ask: .Clean, name: s.picked.clone(), mem: s.job.bytes, left: s.job.files.len() }
             }
-            .Back => { if s.page == .Autopsy { go(mut s, s.origin) } else { if s.page == .Kind { go(mut s, .Junk) } } }
+            .Back => {
+                if s.page == .Tasks { s.find = ""; s.scroll = 0 }
+                if s.page == .Autopsy { go(mut s, s.origin) } else { if s.page == .Kind { go(mut s, .Junk) } }
+            }
             _ => {}
-        }
+        } }
         .Scroll(d) | .Step(d) => {
             let sheet = s.page == .Autopsy || s.page == .Kind
             if m is .Step(_) && !sheet {
@@ -1453,6 +1680,7 @@ pub fn update(mut s: State, m: Msg) {
             }
         }
         .Open => {
+            s.finding = false
             if s.page == .Tasks && s.hover_rest { toggle_rest(mut s) }
             if s.page == .Tasks && index_of(s, s.hover) is .Some(i) { toggle(mut s, i) }
             if s.page == .Trail && index_of(s, s.hover) is .Some(i) { s.picked = s.snap.apps[i].key.clone(); s.origin = .Trail; go(mut s, .Autopsy) }
@@ -1461,12 +1689,24 @@ pub fn update(mut s: State, m: Msg) {
     }
 }
 
-fn carry_out(mut s: State) needs { bloodtrail.sys.Sys } {
+fn carry_out(mut s: State) needs { bloodtrail.sys.Sys, std.sys.Fs } {
     let w = s.wish
     s.wish = .Nothing
     match w {
         .Nothing => {}
-        .Weigh => { s.scroll = 0; s.job = bloodtrail.clean.start(s.junk, s.picked) }
+        .Weigh => {
+            reread(mut s)
+            s.scroll = 0
+            s.hover = ""
+            s.job = bloodtrail.clean.start(s.junk, s.picked, s.keep)
+        }
+        .Mark => {
+            reread(mut s)
+            let .Some(paths) = s.keep else { return }
+            // On the finished list a click only ever keeps. On the folders it turns the mark over.
+            s.keep = .Some(turned(paths, s.mark, s.job.phase == .Ready))
+            s.unsaved = !bloodtrail.keep.save(s.keep ?? [])
+        }
         .Clean => {
             bloodtrail.clean.begin(mut s.job)
             s.dialog.mem = 0
@@ -1491,6 +1731,22 @@ fn carry_out(mut s: State) needs { bloodtrail.sys.Sys } {
             if ok && now_on == .Some(want) { s.dialog = Dialog {} } else { turn(mut s, .Failed) }
         }
     }
+}
+
+/// The marks with this address added, or taken away if it was there.
+pub fn turned(paths: Vec<str>, at: str, only_add: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let had = false
+    for p in paths { if bloodtrail.keep.key(p) == bloodtrail.keep.key(at) { had = true } else { out.push(p.clone()) } }
+    if !had || only_add { out.push(at.clone()) }
+    out
+}
+
+/// The marks may have been changed in their file. Ones that could not be written down are only here.
+fn reread(mut s: State) needs { bloodtrail.sys.Sys, std.sys.Fs } {
+    if !s.unsaved { s.keep = bloodtrail.keep.load() }
+    s.roots = Map.new()
+    for it in s.junk { if !it.path.is_empty() { if bloodtrail.sys.real(it.path) is .Some(r) { s.roots.insert(it.path.clone(), r) } } }
 }
 
 fn count_cleaned(mut s: State) {
@@ -1542,7 +1798,7 @@ fn weigh(mut s: State, me: u32) {
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, bloodtrail.sys.Sys } {
+    provide { std.sys.Host } { provide { ui.WindowHost, bloodtrail.sys.Sys } {
         bloodtrail.sys.prepare()
         let sh = ui.Window.open(1280.0, 800.0, "BLOOD TRAIL", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
         if !sh.is_open() { return 2 }
@@ -1613,6 +1869,7 @@ pub fn main() -> u8 {
                     if !first { s.junk = move again; again = [] }
                     s.junk_done = true
                     walking = false
+                    reread(mut s)
                 }
                 w.invalidate()
             }
@@ -1635,5 +1892,5 @@ pub fn main() -> u8 {
         }
         sh.close()
         0
-    }
+    } }
 }

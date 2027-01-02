@@ -17,7 +17,7 @@ pub fn main() fails { std.sys.IoError } {
         }
         let jobs: Vec<bloodtrail.clean.Job> = []
         for k in bloodtrail.junk.KINDS {
-            let j = bloodtrail.clean.start(items, k)
+            let j = bloodtrail.clean.start(items, k, bloodtrail.keep.load())
             while !bloodtrail.clean.look(mut j, 20) {}
             for t in j.spots { if !fake(t.root) { std.sys.Stdio.write_out("NOT FAKE ${t.root}\n")?; return } }
             for f in j.files { std.sys.Stdio.write_out("would\t$k\t${bloodtrail.clean.full(j, f)}\n")? }

@@ -406,6 +406,9 @@ pub fn expand(s: str) -> Option<str> needs { Sys } {
     .Some(move out)
 }
 
+/// Where this program keeps its own few notes. Empty if that is unknown.
+pub fn own_place() -> str needs { Sys } { if expand("%APPDATA%\\BloodTrail") is .Some(p) { p } else { "" } }
+
 /// The product's own name for itself, from the file's version block.
 pub fn description(path: str) -> Option<str> needs { Sys } {
     let zero: u32 = 0

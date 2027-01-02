@@ -33,6 +33,9 @@ $go[-4..-1]+$stay[-7..-1] | % { F $_ }; J "$V\Profile 2\Cache" $docs; J "$V\Defa
 $B="$L\BraveSoftware\Brave-Browser\User Data"; F "$B\Default\Cache\f_03"; $stay+="$B\Default\Cache\f_03"
 $Z="$L\zen\Profiles\ab.default"; $go+="$Z\cache2\entries\AA"; $stay+="$Z\cookies.sqlite"; F $go[-1]; F $stay[-1]
 $D="$H\AppData\Roaming\discordptb"; $go+="$D\Cache\Cache_Data\f_04"; $stay+="$D\Local Storage\token"; F $go[-1]; F $stay[-1]
+# What the person marked: a whole cache, one cache file, and something deep in an old temp folder. Letters may differ in size.
+$Y="$L\Yandex\YandexBrowser\User Data\Default\Cache"; $marked="$Y\f_05","$Y\in\f_06","$V\Default\GPUCache\mine","$T\mine\deep\x","$T\mine\other"; $marked | % { F $_ }; $stay+=$marked
+$list="$H\AppData\Roaming\BloodTrail\keep.txt"
 # A cache file that is open, one that changes after the look, one that gets odd company, and a folder that is a link one level higher.
 $go+="$D\Code Cache\js\free"; $Z2="$L\zen\Profiles\cd.default\cache2\entries"; $late="$D\Code Cache\js\held","$D\GPUCache\changed","$Z2\BB","$docs\linked\Cache\work"; F $go[-1]; $late | % { F $_ }; $stay+=$late
 J "$H\AppData\Roaming\discordcanary" "$docs\linked"
@@ -57,6 +60,9 @@ try {
   # A temp setting that points at documents.
   $p=Run $docs 'look'; $o=$p.StandardOutput.ReadToEnd(); Ok 'a temp setting that points at documents is refused' ($o -match 'unusual place' -and $o -notmatch "would\tTemp")
   Ok 'shaders stay while a game runs' ($o -match 'note\tGPU shader cache\tAMD DirectX: a game is running' -and $o -notmatch 'would\tGPU shader cache\t.*DxCache'); $gamer.Kill(); $gamer.WaitForExit()
+  # A list of marks that is there but cannot be read: nothing may be cleaned.
+  [void][IO.Directory]::CreateDirectory($list); $p=Run $T 'look'; $o=$p.StandardOutput.ReadToEnd(); Ok 'marks that cannot be read stop all cleaning' ($o -match 'Cannot read what you chose' -and $o -notmatch 'would'); [IO.Directory]::Delete($list)
+  [IO.File]::WriteAllText($list,"# words`r`n$($Y.ToUpper())`r`n$V\Default\GPUCache\mine`r`n$T\mine\deep\x`r`n")
   $before=All
   $p=Run $T "$X\go"; $lines=@(); while(($s=$p.StandardOutput.ReadLine()) -ne $null -and $s -ne 'ready'){ $lines+=$s }
   $after=All; Ok 'looking deletes nothing' ($before.SetEquals($after))
