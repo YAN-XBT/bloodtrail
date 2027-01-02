@@ -15,9 +15,9 @@ The pictures of the app use made-up apps and addresses. The real app shows only 
 ## What it shows
 
 - **TRAIL**: which apps use your memory and CPU, how many servers each one is connected to, and when it last used the microphone and camera. Click an app to see the server addresses.
-- **TASKS**: every app with its processes grouped together. Sort them, open the app's page, or close it.
+- **TASKS**: every app with its processes grouped together. Sort them, search by name, process number, path, address or port, open the app's page, or close it.
 - **JUNK**: temp files, browser and Discord caches, the recycle bin, plus shader caches on Windows and developer caches on Mac and Linux. You see the size, the folder, and which files would go before you clean.
-- **STARTUP**: what starts when you sign in. Click an item to switch it off or on.
+- **STARTUP**: what starts when you sign in. Click an item to see the command it runs and where it is set, and to switch it off or on.
 
 | | |
 |---|---|
@@ -53,6 +53,7 @@ Deleted files are gone for good; they don't go to the recycle bin. So the rules 
 | Shader caches (Windows) | Everything, only while no game is running. Games may stutter at first while they rebuild it. |
 | Recycle bin, Windows temp folder, developer caches | Shown, never cleaned. |
 
+- Click a folder or a file in these lists to keep it, and it is never cleaned until you click it again. The list is a small text file, `keep.txt`, in the app's own settings folder, made the first time you keep something. If that file can't be read, nothing is cleaned.
 - Links are never followed, so a link to your documents is left alone. A cache that lies behind a link anywhere below your home folder is left alone too.
 - A folder must be where such a folder belongs. If your temp setting points at your documents, it is refused.
 - If a folder holds something that looks like cookies, passwords, history or a wallet, the whole folder stays.

@@ -344,7 +344,7 @@ pub fn task_order(s: State) -> Vec<u64> {
     let keys: Vec<(u64, u64)> = []
     for i in 0..s.snap.apps.len() {
         let a = s.snap.apps[i]
-        if !s.find.is_empty() && !named(s, a) && matching(s, a.members, a.conns).is_empty() { continue }
+        if !s.find.is_empty() && !named(s, a) && place_of(s, a).is_empty() && matching(s, a.members, a.conns).is_empty() { continue }
         keys.push((match s.sort { 1 => a.procs, 2 => a.mem, 3 => a.cpu, 4 => a.servers.unwrap_or(0), _ => 0 }, i))
     }
     if s.sort == 0 { keys.sort_by { a, b => std.text.lower(s.snap.apps[a.1].name).cmp(std.text.lower(s.snap.apps[b.1].name)) } } else {
@@ -355,12 +355,14 @@ pub fn task_order(s: State) -> Vec<u64> {
     out
 }
 
-/// Whether the app itself is what is looked for, by its name or where its files are.
-fn named(s: State, a: bloodtrail.model.App) -> bool {
+fn named(s: State, a: bloodtrail.model.App) -> bool { std.text.lower(a.name).contains(std.text.lower(s.find)) }
+
+/// The first of the app's files whose address fits what is looked for.
+fn place_of(s: State, a: bloodtrail.model.App) -> str {
     let q = std.text.lower(s.find)
-    if std.text.lower(a.name).contains(q) || std.text.lower(a.path).contains(q) { return true }
-    for p in a.paths { if std.text.lower(p).contains(q) { return true } }
-    false
+    if std.text.lower(a.path).contains(q) { return a.path.clone() }
+    for p in a.paths { if std.text.lower(p).contains(q) { return p.clone() } }
+    ""
 }
 
 /// A connection that fits what is looked for: part of its address, its port, or both.
@@ -404,6 +406,8 @@ pub fn task_lines(s: State) -> Vec<(u64, Option<u64>)> {
         out.push((i, .None))
         if s.snap.apps[i].key != s.open {
             if s.find.is_empty() || named(s, s.snap.apps[i]) { continue }
+            // Found by where a file of it is: that address gets a line, numbered past its processes.
+            if !place_of(s, s.snap.apps[i]).is_empty() { out.push((i, .Some(s.snap.apps[i].members.len()))) }
             let fit = matching(s, s.snap.apps[i].members, s.snap.apps[i].conns)
             for q in inner_order(s.snap.apps[i].members, s.sort == 3) { if fit.contains(q) { out.push((i, .Some(q))) } }
             continue
@@ -900,7 +904,7 @@ fn tasks_page(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
         }
         let a = apps[q.0]
         if q.1 is .Some(m) {
-            member(s, mut v, mut n, g, y, a.members[m], a.conns)
+            if m < a.members.len() { member(s, mut v, mut n, g, y, a.members[m], a.conns) } else { mono(mut v, mut n, g, 68.0, y, 13.0, dim(), tail(place_of(s, a), 150)) }
             continue
         }
         let hot = a.key == s.hover

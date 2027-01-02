@@ -10,6 +10,8 @@ agent() { printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><di
 agent login '<key>RunAtLoad</key><true/>'; agent every '<key>StartInterval</key><integer>60</integer>'; agent daily '<key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer></dict>'
 agent watch '<key>WatchPaths</key><array><string>/tmp/none</string></array>'; agent path '<key>KeepAlive</key><dict><key>PathState</key><dict><key>/tmp/none</key><true/></dict></dict>'; agent asked ''
 only() { agent "$1" "<key>RunAtLoad</key><true/><key>LimitLoadToSessionType</key>$2"; }; only desk '<string>Aqua</string>'; only door '<string>LoginWindow</string>'; only back '<string>Background</string>'; only both '<array><string>LoginWindow</string><string>Aqua</string></array>'
+printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>test.bt.named</string><key>RunAtLoad</key><true/><key>Program</key><string>/usr/bin/true</string><key>ProgramArguments</key><array><string>name</string><string>--ю</string></array></dict></plist>' > "$A/test.bt.named.plist"
+printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>test.bt.bare</string><key>RunAtLoad</key><true/></dict></plist>' > "$A/test.bt.bare.plist"
 CFFIXED_USER_HOME="$H" "$B" --tsv > "$H/out"
 ok() { if [ "$2" = "$3" ]; then echo "  ok   $1"; else echo "  BAD  $1: got '$2', wanted '$3'"; bad=1; fi; }
 # macOS calls the same place /var and /private/var.
@@ -18,6 +20,8 @@ when() { awk -F'\t' -v n="$1" '$1=="start"&&$2==n{print $4","$5}' "$H/out"; }
 ok "a file with five names counts once" "$(kb "$C/Homebrew")" "$(du -sk "$C/Homebrew" | cut -f1)"
 for p in "$C/Google/Chrome/Guest Profile/Cache" "$C/zen/Profiles/x.default/cache2" "$S/discordptb/Cache" "$S/discordcanary/Cache" "$C/pnpm" "$C/CocoaPods"; do ok "found ${p#"$H/Library/"}" "$(kb "$p")" 64; done
 ok "a folder that is a link is left out" "$(kb "$C/Yarn")" ""
+runs() { awk -F'\t' -v n="$1" '$1=="start"&&$2==n{print $6"|"$7}' "$H/out"; }
+ok "what an agent runs" "$(runs login)" "/usr/bin/true|$A/test.bt.login.plist"; ok "its program before its name" "$(runs named)" "/usr/bin/true --ю|$A/test.bt.named.plist"; ok "nothing said, nothing claimed" "$(runs bare)" "|$A/test.bt.bare.plist"
 ok "agent at sign in" "$(when login)" "on,"; ok "agent every minute" "$(when every)" "on,scheduled"; ok "agent every day" "$(when daily)" "on,scheduled"
 ok "agent watching a folder" "$(when watch)" "on,watching"; ok "agent waiting for a path" "$(when path)" "on,watching"; ok "agent that waits to be asked" "$(when asked)" ""
 ok "agent for the desktop" "$(when desk)" "on,"; ok "agent for the desktop too" "$(when both)" "on,"; ok "agent for the login screen only" "$(when door)" ""; ok "agent for no desktop" "$(when back)" ""

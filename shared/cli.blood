@@ -71,7 +71,7 @@ pub fn main() fails { std.sys.IoError } {
         if !raw { std.sys.Stdio.write_out("\n  STARTUP\n")? }
         for it in bloodtrail.startup.items() {
             let on = match it.on { .Some(true) => "on", .Some(false) => "off", .None => "unknown" }
-            std.sys.Stdio.write_out(if raw { "start\t${it.name}\t${it.from}\t$on\t${it.when}\n" } else { "  ${cut(it.name, 44)} ${cut(on, 8)} ${it.from}${if it.when.is_empty() { "" } else { ", ${it.when}" }}\n" })?
+            std.sys.Stdio.write_out(if raw { "start\t${it.name}\t${it.from}\t$on\t${it.when}\t${it.runs.replace("\t", " ").replace("\n", " ")}\t${it.file}\n" } else { "  ${cut(it.name, 44)} ${cut(on, 8)} ${it.from}${if it.when.is_empty() { "" } else { ", ${it.when}" }}\n" })?
         }
     } }
 }

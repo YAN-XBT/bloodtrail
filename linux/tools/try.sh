@@ -36,7 +36,7 @@ echo "== startup files"
 export HOME_WAS=$HOME; X="$H/home"; U="$X/.config/autostart"; mkdir -p "$X" "$H/xdg/autostart"
 printf '[Desktop Entry]\nType=Application\nName=For all\nExec=true\n' > "$H/xdg/autostart/all.desktop"; printf '[Desktop Entry]\nName=Plumbing\nNoDisplay=true\n' > "$H/xdg/autostart/hid.desktop"; cp -r "$H/xdg" "$H/xdg.was"
 bt() { HOME=$X XDG_CONFIG_HOME= XDG_CACHE_HOME= XDG_DATA_HOME= XDG_CONFIG_DIRS="$H/xdg" "$@"; }; state() { bt "$D/bt" --tsv | awk -F'\t' -v n="$1" '$1=="start"&&$2==n{print $4","$5}'; }
-ok "an entry for all users is on" "$(state 'For all')" on,; ok "a hidden part of the desktop is not listed" "$(state Plumbing)" ""
+ok "an entry for all users is on" "$(state 'For all')" on,; ok "what it runs and where it is" "$(bt "$D/bt" --tsv | awk -F'\t' '$1=="start"&&$2=="For all"{print $6"|"$7}')" "true|$H/xdg/autostart/all.desktop"; ok "a hidden part of the desktop is not listed" "$(state Plumbing)" ""
 printf '[Desktop Entry]\nName=Gone\nTryExec=/nonexistent/program\n' > "$H/xdg/autostart/gone.desktop"; ok "an entry whose program is gone is not listed" "$(state Gone)" ""; rm "$H/xdg/autostart/gone.desktop"
 ok "it switches off" "$(bt "$T" off all.desktop)" true; ok "and says so" "$(state 'For all')" off,; ok "in a file of yours" "$(sed -n 2p "$U/all.desktop")" Hidden=true
 ok "it switches on" "$(bt "$T" on all.desktop)" true; ok "and says so" "$(state 'For all')" on,; ok "the one for all users is untouched" "$(diff -r "$H/xdg" "$H/xdg.was")" ""
@@ -47,7 +47,7 @@ printf '[Service]\nExecStart=/usr/bin/true\n[Install]\nWantedBy=default.target\n
 unit() { "$D/bt" --tsv | awk -F'\t' -v n="$1" '$1=="start"&&$2==n{print $4","$5}'; }
 ok "a service is off" "$(unit btone)" off,; ok "it switches on" "$("$T" on btone.service)" true; ok "systemd agrees" "$(systemctl --user is-enabled btone.service)" enabled; ok "and so does the list" "$(unit btone)" on,
 ok "it switches off" "$("$T" off btone.service)" true; ok "systemd agrees" "$(systemctl --user is-enabled btone.service)" disabled; ok "the file stays" "$(ls "$S/btone.service")" "$S/btone.service"
-ok "a timer is scheduled, its helper not listed" "$(unit bttwo)" off,scheduled
+ok "what the service and the timer start" "$("$D/bt" --tsv | awk -F'\t' '$1=="start"&&$2~/^bt(one|two)$/{print $6}' | sort | tr '\n' ' ')" "/usr/bin/true bttwo.service "; ok "a timer is scheduled, its helper not listed" "$(unit bttwo)" off,scheduled
 echo "== folders"
 C="$X/.cache"; mkdir -p "$C/pip"; dd if=/dev/zero of="$C/pip/a" bs=1M count=20 2>/dev/null; for i in 1 2 3; do ln "$C/pip/a" "$C/pip/l$i"; done
 P=("$C/google-chrome/Default/Cache" "$C/google-chrome/Guest Profile/Code Cache" "$X/.config/google-chrome/Profile 1/GPUCache" "$C/mozilla/firefox/x.default/cache2" "$X/snap/firefox/common/.cache/mozilla/firefox/y/cache2" "$X/.var/app/com.discordapp.Discord/config/discord/Cache" "$X/.config/discordcanary/Cache" "$X/.npm/_cacache" "$X/.local/share/Trash/files")

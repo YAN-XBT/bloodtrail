@@ -468,8 +468,14 @@ test "the search finds apps and processes by name, pid, path, address and port" 
     s.snap.apps[1].conns = []
     s.snap.rest = [bloodtrail.model.Member { pid: 77, name: "daemon", mem: 3, cpu: 0 }]
     s.snap.other_conns = [bloodtrail.model.Conn { pid: 77, addr: "2001:db8::5", port: 53 }]
-    // By name or path: the app alone.
-    for q in ["SMALL", "tools"] { look_for(mut s, q); assert task_lines(s).len() == 1 && task_lines(s)[0] == (0, .None) }
+    // By name: the app alone. By path: with a line that shows it.
+    look_for(mut s, "SMALL")
+    assert task_lines(s).len() == 1 && task_lines(s)[0] == (0, .None)
+    look_for(mut s, "tools")
+    assert task_lines(s).len() == 2 && task_lines(s)[1] == (0, .Some(2)) && place_of(s, s.snap.apps[0]) == "/opt/Tools/small"
+    let drawn = ui.Scene.open<Msg>(1024, 1280.0, 800.0)
+    let shell = ui.FakeShell {}
+    let _ = drawn.step_with(s, mut shell, ui.OutlineText {}, draw)
     // By something in it: the app and only the process that fits.
     for q in ["helper", "4312", "pid 4312", "203.0.113", "8443", "113.7:8443"] { look_for(mut s, q); let l = task_lines(s); assert l.len() == 2 && l[0] == (0, .None) && l[1] == (0, .Some(1)) }
     assert link(s, 4312, s.snap.apps[0].conns) == "203.0.113.7:8443"
